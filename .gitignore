@@ -1,0 +1,18 @@
+# .gitignore
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.log
+.venv/
+env/
+venv/
+*.tmp
+*.temp
+*.exe
+dist/
+build/
+cover_cache/
+New folder/
+argon_retro.log
+argon_retro_config.json
