@@ -122,7 +122,7 @@
                         <div class="form-grid" style="margin-bottom:10px;">
                             <div class="form-label">Destination Folder</div>
                             <div style="display:flex;gap:6px;">
-                                <input type="text" id="rgg-dest-dir" class="glass-input" style="flex:1;" placeholder="Defaults to C:\RetroManager\downloads\<Set>" />
+                                <input type="text" id="rgg-dest-dir" class="glass-input" style="flex:1;" placeholder="Defaults to Downloads\NeonRetro\<Set>" />
                                 <button class="icon-btn sm" onclick="pickFolderInto('rgg-dest-dir')">Browse</button>
                             </div>
 
@@ -282,9 +282,9 @@
                         <div class="pane-subtitle">Parallel HTTP slots, atomic .part resume, MD5/Size verification, and aria2c selective torrents</div>
                     </div>
                     <div style="display:flex;gap:8px;">
-                        <button class="icon-btn" onclick="pauseResumeDownload()">⏯ Pause / Resume</button>
-                        <button class="icon-btn danger" onclick="stopRggDownload()">⏹ Stop</button>
-                        <button class="icon-btn primary" onclick="startRggDownload()">▶ Start Download</button>
+                        <button class="icon-btn" id="btn-dl-pause" onclick="pauseResumeDownload()">⏸ Pause</button>
+                        <button class="icon-btn danger" id="btn-dl-stop" onclick="stopRggDownload()">⏹ Stop</button>
+                        <button class="icon-btn primary" id="btn-dl-start" onclick="startRggDownload()">▶ Start Download</button>
                     </div>
                 </div>
 
@@ -312,7 +312,10 @@
                     <div class="stat-card"><div class="stat-label">Failed</div><div class="stat-value" id="dl-stat-fail">0</div></div>
                 </div>
 
-                <div id="dl-dest-banner" class="mono" style="font-size:11px;color:var(--text-secondary);margin-bottom:10px;"></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+                    <div id="dl-dest-banner" class="mono" style="font-size:11px;color:var(--text-secondary);"></div>
+                    <button class="icon-btn sm" onclick="openDownloadDest()">📂 Open Folder</button>
+                </div>
                 <div id="dl-issues-box" style="display:none;margin-bottom:12px;"></div>
                 <div id="dl-slots-container"></div>
             </section>
@@ -476,7 +479,10 @@
                     <div class="glass-card">
                         <div class="section-eyebrow">
                             <span>Upload Files to Console</span>
-                            <button class="icon-btn sm primary" onclick="ftpPickAndUpload()">⬆ Pick &amp; Upload ROM/PKG</button>
+                            <div style="display:flex;gap:6px;">
+                                <button class="icon-btn sm" onclick="ftpPickAndUploadFolder()">📁 Upload Folder</button>
+                                <button class="icon-btn sm primary" onclick="ftpPickAndUpload()">⬆ Pick &amp; Upload ROM/PKG</button>
+                            </div>
                         </div>
                         <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;">
                             Or select a game from your <b>Installed Vault</b> below to push directly to <span id="ftp-target-dir-lbl" class="mono">/</span>:
@@ -488,6 +494,7 @@
                         <div class="section-eyebrow">
                             <span>Remote Console Directory</span>
                             <div style="display:flex;gap:6px;">
+                                <button class="icon-btn sm" onclick="ftpCreateFolder()">+ Folder</button>
                                 <button class="icon-btn sm" onclick="ftpUpDir()">↑ Up</button>
                                 <button class="icon-btn sm" onclick="ftpRefreshDir()">🔄 Refresh</button>
                             </div>

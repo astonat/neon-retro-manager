@@ -56,7 +56,7 @@ DATA_DIR = os.environ.get("NEON_DATA_DIR") or os.path.join(BASE_DIR, "data")
 NEON_CONFIG_FILE = os.path.join(DATA_DIR, "neon_config.json")
 ORGANIZER_HISTORY_FILE = os.path.join(DATA_DIR, "organizer_history.json")
 LOG_FILE = os.path.join(DATA_DIR, "neon_retro.log")
-CACHE_DIR = os.path.join(BASE_DIR, "cover_cache")
+CACHE_DIR = os.path.join(DATA_DIR, "cover_cache")
 WEB_DIR = os.path.join(BASE_DIR, "web") if os.path.isdir(os.path.join(BASE_DIR, "web")) else os.path.join(BUNDLE_DIR, "web")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets") if os.path.isdir(os.path.join(BASE_DIR, "assets")) else os.path.join(BUNDLE_DIR, "assets")
 
@@ -116,7 +116,7 @@ class EventBus:
         self.lock = threading.Lock()
 
     def subscribe(self) -> queue.Queue:
-        q = queue.Queue(maxsize=200)
+        q = queue.Queue(maxsize=500)
         with self.lock:
             self.clients.append(q)
         return q
@@ -129,14 +129,15 @@ class EventBus:
     def emit(self, event: str, data: dict):
         payload = f"event: {event}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
         with self.lock:
-            dead = []
             for q in self.clients:
                 try:
                     q.put_nowait(payload)
                 except queue.Full:
-                    dead.append(q)
-            for d in dead:
-                self.clients.remove(d)
+                    try:
+                        q.get_nowait()
+                        q.put_nowait(payload)
+                    except Exception:
+                        pass
 
 
 event_bus = EventBus()
@@ -158,20 +159,6 @@ def load_neon_config() -> dict:
             return merged
         except Exception:
             pass
-    else:
-        legacy_cfg = os.path.join(BASE_DIR, "_legacy_argon", "argon_retro_config.json")
-        if os.path.exists(legacy_cfg):
-            try:
-                with open(legacy_cfg, "r", encoding="utf-8") as f:
-                    old = json.load(f)
-                for k in ("retrobat_root", "playnite_root", "custom_console_paths", "selected_emulators", "auto_extract_zip", "delete_zip_after_extract", "theme_preset", "theme_density", "theme_radius", "grid_zoom"):
-                    if k in old:
-                        if isinstance(old[k], dict) and isinstance(merged.get(k), dict):
-                            merged[k].update(old[k])
-                        else:
-                            merged[k] = old[k]
-            except Exception:
-                pass
     save_neon_config(merged)
     return merged
 
@@ -191,19 +178,22 @@ ftp_mgr = FtpManager(os.path.join(DATA_DIR, "ftp_profiles.json"), emit_cb=event_
 def _post_download_hook(dest_path: str):
     global library_cache
     if dest_path.lower().endswith(".zip") and neon_config.get("auto_extract_zip", True) and zipfile.is_zipfile(dest_path):
-        dest_dir = os.path.dirname(dest_path)
-        abs_dest = os.path.abspath(dest_dir)
-        with zipfile.ZipFile(dest_path, "r") as zf:
-            for mem in zf.infolist():
-                tp = os.path.abspath(os.path.join(abs_dest, mem.filename))
-                if not tp.startswith(abs_dest + os.sep) and tp != abs_dest:
-                    raise ValueError(f"Blocked unsafe ZIP path: {mem.filename}")
-            zf.extractall(abs_dest)
-        if neon_config.get("delete_zip_after_extract", False):
-            try:
-                os.remove(dest_path)
-            except Exception:
-                pass
+        try:
+            dest_dir = os.path.dirname(dest_path)
+            abs_dest = os.path.abspath(dest_dir)
+            with zipfile.ZipFile(dest_path, "r") as zf:
+                for mem in zf.infolist():
+                    tp = os.path.abspath(os.path.join(abs_dest, mem.filename))
+                    if not tp.startswith(abs_dest + os.sep) and tp != abs_dest:
+                        raise ValueError(f"Blocked unsafe ZIP path: {mem.filename}")
+                zf.extractall(abs_dest)
+            if neon_config.get("delete_zip_after_extract", False):
+                try:
+                    os.remove(dest_path)
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.log("WARNING", f"ZIP extraction skipped for {os.path.basename(dest_path)}: {exc}")
     library_cache = scan_multi_root_library(neon_config)
     sync_retrobat_gamelists(library_cache)
     event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})
@@ -223,7 +213,7 @@ rgg_session = RggSession(
 
 
 def build_full_state() -> dict:
-    rb_root = neon_config.get("retrobat_root", r"C:\RetroBat")
+    rb_root = neon_config.get("retrobat_root", "")
     emulators = detect_installed_emulators(rb_root)
     try:
         cpu = round(psutil.cpu_percent(interval=None))
@@ -434,6 +424,12 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
             if path == "/api/rgg/download/stop":
                 rgg_session.stop_download()
                 return self._send_json({"ok": True})
+            if path == "/api/rgg/download/open_dest":
+                dest_dir = rgg_session.get_dest_dir()
+                os.makedirs(dest_dir, exist_ok=True)
+                if sys.platform == "win32":
+                    os.startfile(dest_dir)
+                return self._send_json({"ok": True, "path": dest_dir})
 
             # ── Library, Organizer & Emulators ───────────────────────────────
             if path == "/api/library/rescan":
@@ -457,7 +453,9 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
                     os.startfile(target)
                 return self._send_json({"ok": True})
             if path == "/api/retrobat/launch":
-                rb_root = neon_config.get("retrobat_root", r"C:\RetroBat")
+                rb_root = neon_config.get("retrobat_root", "")
+                if not rb_root:
+                    return self._send_json({"ok": False, "error": "Set your RetroBat folder in Folder Organizer first."}, status=400)
                 rb_exe = os.path.join(rb_root, "retrobat.exe")
                 if os.path.isfile(rb_exe):
                     subprocess.Popen([rb_exe], cwd=rb_root, creationflags=0)
@@ -467,31 +465,49 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
                 cnt = sync_retrobat_gamelists(library_cache)
                 return self._send_json({"ok": True, "added": cnt})
             if path == "/api/playnite/install":
+                rb_root = body.get("retrobat_root") or neon_config.get("retrobat_root", "")
+                if not rb_root:
+                    return self._send_json({"ok": False, "error": "Set your RetroBat folder in Folder Organizer first."}, status=400)
                 ext_dir = export_playnite_extension(
                     body.get("playnite_root") or neon_config.get("playnite_root", ""),
-                    body.get("retrobat_root") or neon_config.get("retrobat_root", r"C:\RetroBat"),
+                    rb_root,
                 )
                 return self._send_json({"ok": True, "path": ext_dir})
             if path == "/api/emu/preview":
+                rb_root = neon_config.get("retrobat_root", "")
+                if not rb_root:
+                    return self._send_json({"ok": False, "error": "Set your RetroBat folder in Folder Organizer first."}, status=400)
                 prof = {
                     "config_format": body.get("config_format", "ini"),
                     "config_rel_path": body.get("config_rel_path", ""),
                     "recommended_settings": body.get("recommended_settings", {}),
                 }
-                t, fmt, ex, prev = render_emulator_config_output(neon_config.get("retrobat_root", r"C:\RetroBat"), prof)
+                t, fmt, ex, prev = render_emulator_config_output(rb_root, prof)
                 return self._send_json({"ok": True, "target_path": t, "format": fmt, "exists": ex, "preview": prev})
             if path == "/api/emu/apply":
+                rb_root = neon_config.get("retrobat_root", "")
+                if not rb_root:
+                    return self._send_json({"ok": False, "error": "Set your RetroBat folder in Folder Organizer first."}, status=400)
                 prof = {
                     "config_format": body.get("config_format", "ini"),
                     "config_rel_path": body.get("config_rel_path", ""),
                     "recommended_settings": body.get("recommended_settings", {}),
                 }
-                written = apply_emulator_settings(neon_config.get("retrobat_root", r"C:\RetroBat"), prof)
+                written = apply_emulator_settings(rb_root, prof)
                 return self._send_json({"ok": True, "target_path": written})
             if path == "/api/organize/preview":
+                rb_root = neon_config.get("retrobat_root", "")
+                extra_roots = neon_config.get("extra_rom_roots") or []
+                target_root = (
+                    body.get("target_root")
+                    or (os.path.join(rb_root, "roms") if rb_root else "")
+                    or (extra_roots[0] if extra_roots else "")
+                )
+                if not target_root and not neon_config.get("custom_console_paths"):
+                    raise ValueError("Set your RetroBat folder or add an Extra ROM Root in Folder Organizer first.")
                 plan = organizer.preview_plan(
                     body.get("source_dirs", []),
-                    body.get("target_root") or os.path.join(neon_config.get("retrobat_root", r"C:\RetroBat"), "roms"),
+                    target_root,
                     body.get("action", "move"),
                     bool(body.get("extract_zips", True)),
                     bool(body.get("dedup_1g1r", False)),

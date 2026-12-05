@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('neon', {
   windowAction: (action) => ipcRenderer.invoke('neon:windowAction', action),
   pickFolder: (initial) => ipcRenderer.invoke('neon:pickFolder', initial),
   pickFile: (filters) => ipcRenderer.invoke('neon:pickFile', filters),
+  pickFiles: (filters) => ipcRenderer.invoke('neon:pickFiles', filters),
   syncBoxshelf: () => ipcRenderer.invoke('neon:syncBoxshelf'),
   openExternal: (url) => ipcRenderer.invoke('neon:openExternal', url),
   getAppInfo: () => ipcRenderer.invoke('neon:appInfo'),

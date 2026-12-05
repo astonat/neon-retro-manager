@@ -47,7 +47,18 @@ EMULATOR_PROFILES = {
 
 
 def detect_installed_emulators(retrobat_root: str) -> dict:
-    emu_root = os.path.join(retrobat_root or "", "emulators")
+    if not retrobat_root or not os.path.isdir(retrobat_root):
+        return {
+            name: {
+                "installed": False,
+                "dir": "",
+                "exe_path": "",
+                "config_rel_path": prof.get("config_rel_path", ""),
+                "config_format": prof.get("config_format", "ini"),
+            }
+            for name, prof in EMULATOR_PROFILES.items()
+        }
+    emu_root = os.path.join(retrobat_root, "emulators")
     out = {}
     for name, prof in EMULATOR_PROFILES.items():
         found_dir = ""
@@ -75,7 +86,7 @@ def detect_installed_emulators(retrobat_root: str) -> dict:
 
 def build_boxshelf_sync_map(config: dict) -> dict:
     """Produces { systems: { <boxshelf_id>: { romDirs, emulator } } } for Boxshelf sync."""
-    rb_root = config.get("retrobat_root", r"C:\RetroBat")
+    rb_root = config.get("retrobat_root", "")
     installed_emus = detect_installed_emulators(rb_root)
     sel_emus = config.get("selected_emulators", {})
     systems_payload = {}
@@ -216,7 +227,7 @@ def apply_emulator_settings(retrobat_root: str, emu_profile: dict) -> str:
 
 
 def launch_rom(config: dict, sys_id: str, rom_path: str) -> str:
-    rb_root = config.get("retrobat_root", r"C:\RetroBat")
+    rb_root = config.get("retrobat_root", "")
     sys_def = SYSTEM_BY_ID.get(sys_id, {})
     emu_name = config.get("selected_emulators", {}).get(sys_id) or sys_def.get("emulator", "")
     emu_info = detect_installed_emulators(rb_root).get(emu_name, {})
@@ -235,9 +246,11 @@ def sync_retrobat_gamelists(library_scan: dict) -> int:
     updated = 0
     for sid, sdata in (library_scan.get("systems") or {}).items():
         roms = sdata.get("roms", [])
-        if not roms:
+        if not roms or not sdata.get("rom_dirs"):
             continue
         rom_dir = sdata["rom_dirs"][0]
+        if not os.path.isdir(rom_dir):
+            continue
         gl_path = os.path.join(rom_dir, "gamelist.xml")
         if os.path.exists(gl_path):
             try:

@@ -109,7 +109,7 @@ def get_system_rom_dirs(config: dict, sys_id: str) -> list:
     overrides = config.get("custom_console_paths", {})
     if overrides.get(sys_id):
         dirs.append(overrides[sys_id])
-    rb_root = config.get("retrobat_root", r"C:\RetroBat")
+    rb_root = config.get("retrobat_root", "")
     if rb_root:
         dirs.append(os.path.join(rb_root, "roms", sys_id))
     for extra in config.get("extra_rom_roots", []):
@@ -306,11 +306,10 @@ class FolderOrganizer:
                 })
                 continue
 
-            dest_dir = (
-                get_system_rom_dirs(config, sid)[0]
-                if config
-                else os.path.join(target_root, sid)
-            )
+            dirs = get_system_rom_dirs(config, sid) if config else []
+            dest_dir = dirs[0] if dirs else (os.path.join(target_root, sid) if target_root else "")
+            if not dest_dir:
+                raise ValueError("No destination ROM root configured. Set your RetroBat folder or add an Extra ROM Root first.")
             dest_path = os.path.join(dest_dir, c["filename"])
             norm_dest = os.path.normcase(os.path.abspath(dest_path))
 

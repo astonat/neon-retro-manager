@@ -15,7 +15,8 @@ const state = {
     pendingCfg: null,
     cmdIdx: 0,
     customExcludes: ["Demo", "Cheat", "Kiosk", "Beta", "Alpha", "Proto", "Prototype", "Sample", "Update"],
-    extraRoots: []
+    extraRoots: [],
+    extraRootsDirty: false
 };
 
 async function apiGet(path) {
@@ -42,7 +43,8 @@ function esc(s) {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 function fmtBytes(b) {
@@ -151,7 +153,9 @@ async function loadState(syncInputs = false) {
     state.ftp = data.ftp || { presets: {}, profiles: [], active_job: null };
     state.logs = data.logs || [];
     state.telemetry = data.telemetry || {};
-    state.extraRoots = listClone(state.config.extra_rom_roots || []);
+    if (syncInputs || !state.extraRootsDirty) {
+        state.extraRoots = listClone(state.config.extra_rom_roots || []);
+    }
 
     applyAppearanceToDOM();
     populateSelectors();
@@ -359,6 +363,19 @@ function closeGroupSaveModal() {
 async function confirmSaveNameModal() {
     const name = document.getElementById("grp-save-name").value.trim();
     if (!name) return showToast("Enter a name.");
+    if (_saveModalMode === "ftp_mkdir") {
+        const cur = (document.getElementById("ftp-remote-path").value || "/").replace(/\/+$/, "");
+        const target = (cur === "/" ? "" : cur) + "/" + name.replace(/^\/+/, "");
+        const res = await apiPost("/api/ftp/mkdir", { ..._ftpConnPayload(), remote_path: target });
+        if (res.ok) {
+            closeGroupSaveModal();
+            showToast(`Created folder "${name}"`);
+            ftpRefreshDir();
+        } else {
+            showToast(res.error || "Failed to create folder");
+        }
+        return;
+    }
     if (_saveModalMode === "ftp_profile") {
         const res = await apiPost("/api/ftp/profile/save", {
             name,
@@ -445,10 +462,12 @@ async function cancelGroupScan() { await apiPost("/api/rgg/gg/cancel"); }
 
 function renderGroupGenTable() {
     const q = (document.getElementById("gg-filter").value || "").toLowerCase();
-    const rows = (state.rgg.gg_results || []).filter(r => !q || `${r.name} ${r.url}`.toLowerCase().includes(q));
-    document.getElementById("gg-tbody").innerHTML = rows.slice(0, 300).map((r, idx) => `
+    const rows = (state.rgg.gg_results || [])
+        .map((r, i) => ({ ...r, _origIdx: i }))
+        .filter(r => !q || `${r.name} ${r.url}`.toLowerCase().includes(q));
+    document.getElementById("gg-tbody").innerHTML = rows.slice(0, 300).map((r) => `
         <tr>
-            <td><input type="checkbox" ${r.selected ? "checked" : ""} onchange="rggToggleGg(${idx}, this.checked)" /></td>
+            <td><input type="checkbox" ${r.selected ? "checked" : ""} onchange="rggToggleGg(${r._origIdx}, this.checked)" /></td>
             <td style="font-weight:600;">${esc(r.name)}</td>
             <td class="mono" style="font-size:11px;color:var(--text-secondary);">${esc(r.url)}</td>
             <td><span class="pill ${r.exists ? "" : "hi"}">${r.exists ? "Saved" : "New"}</span></td>
@@ -495,15 +514,21 @@ function renderSelectionView() {
 function renderSelectionTable() {
     const q = (document.getElementById("sel-search").value || "").toLowerCase();
     const rows = (state.rgg.rows || []).filter(r => !q || r.filename.toLowerCase().includes(q));
+    window._visibleSelectionRows = rows;
     window._visibleSelectionKeys = rows.map(r => r.key);
-    document.getElementById("selection-tbody").innerHTML = rows.slice(0, 400).map(r => `
+    const slice = rows.slice(0, 400);
+    let html = slice.map((r, idx) => `
         <tr>
-            <td><input type="checkbox" ${r.selected ? "checked" : ""} onchange="toggleSingleRow('${esc(r.key)}', this.checked)" /></td>
+            <td><input type="checkbox" ${r.selected ? "checked" : ""} onchange="toggleSingleRowIdx(${idx}, this.checked)" /></td>
             <td style="font-weight:${r.selected ? 700 : 400};color:${r.selected ? "var(--text-primary)" : "var(--text-secondary)"};">${esc(r.filename)}</td>
             <td class="mono">${esc(r.size || "--")}</td>
             <td><span class="pill ${r.selected ? "solid" : ""}">${r.selected ? "Selected" : (r.non_english ? "Non-EN" : "Skipped")}</span></td>
         </tr>
     `).join("");
+    if (rows.length > 400) {
+        html += `<tr><td colspan="4" class="mono" style="text-align:center;color:var(--text-muted);font-size:11px;">Showing 400 of ${rows.length} titles — use search to filter.</td></tr>`;
+    }
+    document.getElementById("selection-tbody").innerHTML = html;
 }
 
 async function applyRggSelection() {
@@ -515,13 +540,15 @@ async function applyRggSelection() {
     if (res.ok && res.state) { state.rgg = res.state; renderSelectionView(); updateTelemetry(); }
 }
 
-async function toggleSingleRow(key, selected) {
-    await apiPost("/api/rgg/toggle_rows", { keys: [key], selected });
+async function toggleSingleRowIdx(idx, selected) {
+    const row = (window._visibleSelectionRows || [])[idx];
+    if (!row) return;
+    await apiPost("/api/rgg/toggle_rows", { keys: [row.key], selected });
     await refreshRggState();
 }
 
 async function bulkToggleVisible(selected) {
-    const keys = (window._visibleSelectionKeys || []).slice(0, 1000);
+    const keys = window._visibleSelectionKeys || [];
     if (!keys.length) return;
     await apiPost("/api/rgg/toggle_rows", { keys, selected });
     await refreshRggState();
@@ -598,6 +625,13 @@ async function saveRggDlSettings() {
 }
 
 async function startRggDownload() {
+    await apiPost("/api/rgg/settings", {
+        dest_dir: document.getElementById("rgg-dest-dir").value.trim(),
+        parallel: Number(document.getElementById("dl-parallel").value || 4),
+        verify_mode: document.getElementById("dl-verify").value,
+        aria2_split: Number(document.getElementById("dl-aria2-split").value || 5),
+        aria2_speed: document.getElementById("dl-aria2-speed").value.trim() || "0"
+    });
     const res = await apiPost("/api/rgg/download/start", {});
     await refreshRggState();
     if (res.ok) showToast("Download engine started");
@@ -605,11 +639,34 @@ async function startRggDownload() {
 }
 async function pauseResumeDownload() { await apiPost("/api/rgg/download/pause", {}); }
 async function stopRggDownload() { await apiPost("/api/rgg/download/stop", {}); }
+async function openDownloadDest() { await apiPost("/api/rgg/download/open_dest", {}); }
+
+function fmtEta(sec) {
+    const s = Math.max(0, Math.round(sec || 0));
+    if (!s) return "";
+    if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+    if (s >= 60) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${s}s`;
+}
 
 function renderDownloadsView() {
     const st = state.rgg.dl_stats || {};
+    const running = Boolean(state.rgg.dl_running);
+    const paused = Boolean(state.rgg.dl_paused);
+    const btnStart = document.getElementById("btn-dl-start");
+    const btnPause = document.getElementById("btn-dl-pause");
+    const btnStop = document.getElementById("btn-dl-stop");
+    if (btnStart) btnStart.disabled = running;
+    if (btnPause) {
+        btnPause.disabled = !running;
+        btnPause.textContent = paused ? "▶ Resume" : "⏸ Pause";
+    }
+    if (btnStop) btnStop.disabled = !running;
+
     document.getElementById("dl-stat-done").textContent = `${st.done || 0} / ${st.total || 0}`;
-    document.getElementById("dl-stat-speed").textContent = `${((st.speed_bps || 0) / (1024 * 1024)).toFixed(2)} MB/s`;
+    const spdStr = `${((st.speed_bps || 0) / (1024 * 1024)).toFixed(2)} MB/s`;
+    const etaStr = st.eta_s ? ` • ETA ${fmtEta(st.eta_s)}` : "";
+    document.getElementById("dl-stat-speed").textContent = spdStr + etaStr;
     document.getElementById("dl-stat-skip").textContent = st.skipped || 0;
     document.getElementById("dl-stat-fail").textContent = st.failed || 0;
 
@@ -634,18 +691,23 @@ function renderDownloadsView() {
     const box = document.getElementById("dl-slots-container");
     if (!slots.length) {
         box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-muted);padding:32px;">
-            ${state.rgg.dl_running ? "Preparing download queue..." : "No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>."}
+            ${running ? "Preparing download queue &amp; connecting to peers..." : "No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>."}
         </div>`;
         return;
     }
     box.innerHTML = slots.map(([sid, s]) => {
         const pct = s.total > 0 ? Math.min(100, Math.round((s.downloaded / s.total) * 100)) : 0;
+        const sizeProg = s.total > 1 ? `${fmtBytes(s.downloaded)} / ${fmtBytes(s.total)}` : "";
+        const spd = s.speed_bps > 0 ? `${(s.speed_bps / (1024 * 1024)).toFixed(2)} MB/s` : "";
+        const peerTag = (s.peers !== undefined || s.seeds !== undefined) ? `P:${s.peers || 0} S:${s.seeds || 0}` : "";
+        const meta = [sizeProg, spd, peerTag, s.eta || ""].filter(Boolean).join(" • ");
         return `
             <div class="glass-card" style="margin-bottom:10px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                    <div><b>[Slot ${esc(sid)}]</b> ${esc(s.filename)}</div>
-                    <span class="pill solid">${pct}% • ${esc(s.status)}</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+                    <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>[Slot ${esc(sid)}]</b> ${esc(s.filename)}</div>
+                    <span class="pill solid" style="flex-shrink:0;">${pct}% • ${esc(s.status)}</span>
                 </div>
+                ${meta ? `<div class="mono" style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">${esc(meta)}</div>` : ""}
                 <div class="mini-progress-track"><div class="mini-progress-fill" style="width:${pct}%;"></div></div>
             </div>
         `;
@@ -780,7 +842,7 @@ function renderOrganizerView(syncInputs = false) {
         ? state.extraRoots.map((p, i) => `
             <div class="list-row" style="padding:5px 10px;">
                 <span class="mono" style="font-size:11px;">${esc(p)}</span>
-                <button class="icon-btn sm danger" onclick="state.extraRoots.splice(${i},1);renderOrganizerView(false)">✕</button>
+                <button class="icon-btn sm danger" onclick="state.extraRoots.splice(${i},1);state.extraRootsDirty=true;renderOrganizerView(false)">✕</button>
             </div>`).join("")
         : `<div style="font-size:11.5px;color:var(--text-muted);">No extra ROM roots linked beyond RetroBat.</div>`;
 }
@@ -789,8 +851,11 @@ async function addExtraRomRoot() {
     if (!window.neon || !window.neon.pickFolder) return showToast("Requires Electron desktop shell");
     const res = await window.neon.pickFolder("");
     if (res && res.ok && res.path) {
-        if (!state.extraRoots.includes(res.path)) state.extraRoots.push(res.path);
-        renderOrganizerView();
+        if (!state.extraRoots.includes(res.path)) {
+            state.extraRoots.push(res.path);
+            state.extraRootsDirty = true;
+        }
+        renderOrganizerView(false);
     }
 }
 
@@ -812,6 +877,7 @@ async function savePathsAndSync() {
         custom_console_paths,
         selected_emulators
     });
+    state.extraRootsDirty = false;
     await syncBoxshelfNow();
     await loadState(false);
     showToast("Saved folder roots & synced Boxshelf!");
@@ -879,16 +945,22 @@ function renderFtpView(sync = false) {
             if (!r.is_folder) items.push({ ...r, sys_id: sid });
         }
     }
-    qBox.innerHTML = items.length
-        ? items.slice(0, 120).map((r, i) => `
+    window._ftpVaultItems = items.slice(0, 120);
+    qBox.innerHTML = window._ftpVaultItems.length
+        ? window._ftpVaultItems.map((r, i) => `
             <div class="list-row" style="padding:6px 10px;">
                 <div style="min-width:0;flex:1;">
                     <div style="font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</div>
                     <div class="mono" style="font-size:10px;color:var(--text-muted);">${esc(r.sys_id.toUpperCase())} • ${esc(r.size_label)}</div>
                 </div>
-                <button class="icon-btn sm primary" onclick="ftpUploadLocalPath('${esc(r.path.replace(/\\/g, "\\\\"))}')">⬆ Send</button>
+                <button class="icon-btn sm primary" onclick="ftpUploadVaultIdx(${i})">⬆ Send</button>
             </div>`).join("")
         : `<div style="color:var(--text-muted);font-size:12px;">No vault ROMs scanned yet. Use <b>⬆ Pick &amp; Upload ROM/PKG</b> above.</div>`;
+}
+
+function ftpUploadVaultIdx(idx) {
+    const r = (window._ftpVaultItems || [])[idx];
+    if (r) ftpUploadLocalPaths([r.path]);
 }
 
 function populateFtpSelectors() {
@@ -967,37 +1039,75 @@ async function ftpListDir(remotePath) {
     if (!conn.host) return showToast("Enter console IP address first.");
     const res = await apiPost("/api/ftp/list", { ...conn, remote_path: remotePath });
     if (!res.ok) return showToast(res.error || "FTP connection failed", 5000);
-    document.getElementById("ftp-remote-path").value = res.cwd || remotePath;
-    document.getElementById("ftp-target-dir-lbl").textContent = res.cwd || remotePath;
+    const cwd = (res.cwd || remotePath || "/").replace(/\/+$/, "") || "/";
+    document.getElementById("ftp-remote-path").value = cwd;
+    document.getElementById("ftp-target-dir-lbl").textContent = cwd;
+    const basePrefix = cwd === "/" ? "" : cwd;
+    window._ftpRemoteEntries = (res.entries || []).map(e => ({
+        ...e,
+        fullPath: `${basePrefix}/${e.name}`,
+    }));
     const tbody = document.getElementById("ftp-remote-tbody");
-    tbody.innerHTML = (res.entries || []).map(e => {
-        const full = (res.cwd === "/" ? "" : res.cwd) + "/" + e.name;
-        return `
-            <tr>
-                <td style="font-weight:${e.is_dir ? 700 : 400};cursor:${e.is_dir ? "pointer" : "default"};" ${e.is_dir ? `onclick="ftpListDir('${esc(full)}')"` : ""}>
-                    ${e.is_dir ? "📁" : "📄"} ${esc(e.name)}
-                </td>
-                <td class="mono">${e.is_dir ? "--" : fmtBytes(e.size)}</td>
-                <td style="text-align:right;white-space:nowrap;">
-                    ${!e.is_dir ? `<button class="icon-btn sm" onclick="ftpPullFile('${esc(full)}', ${e.size})">⬇ Pull</button>` : ""}
-                    <button class="icon-btn sm danger" onclick="ftpDeleteRemote('${esc(full)}', ${e.is_dir})">🗑️</button>
-                </td>
-            </tr>
-        `;
-    }).join("");
+    tbody.innerHTML = window._ftpRemoteEntries.map((e, idx) => `
+        <tr>
+            <td style="font-weight:${e.is_dir ? 700 : 400};cursor:${e.is_dir ? "pointer" : "default"};" ${e.is_dir ? `onclick="ftpOpenEntryIdx(${idx})"` : ""}>
+                ${e.is_dir ? "📁" : "📄"} ${esc(e.name)}
+            </td>
+            <td class="mono">${e.is_dir ? "--" : fmtBytes(e.size)}</td>
+            <td style="text-align:right;white-space:nowrap;">
+                ${!e.is_dir ? `<button class="icon-btn sm" onclick="ftpPullEntryIdx(${idx})">⬇ Pull</button>` : ""}
+                <button class="icon-btn sm danger" onclick="ftpDeleteEntryIdx(${idx})">🗑️</button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+function ftpOpenEntryIdx(idx) {
+    const e = (window._ftpRemoteEntries || [])[idx];
+    if (e && e.is_dir) ftpListDir(e.fullPath);
+}
+function ftpPullEntryIdx(idx) {
+    const e = (window._ftpRemoteEntries || [])[idx];
+    if (e && !e.is_dir) ftpPullFile(e.fullPath, e.size);
+}
+function ftpDeleteEntryIdx(idx) {
+    const e = (window._ftpRemoteEntries || [])[idx];
+    if (e) ftpDeleteRemote(e.fullPath, e.is_dir);
+}
+
+function ftpCreateFolder() {
+    _saveModalMode = "ftp_mkdir";
+    document.getElementById("modal-save-title").textContent = "📁 New Remote Folder";
+    const inp = document.getElementById("grp-save-name");
+    inp.value = "";
+    document.getElementById("modal-group-save").classList.add("open");
+    setTimeout(() => inp.focus(), 20);
 }
 
 async function ftpPickAndUpload() {
-    if (!window.neon || !window.neon.pickFile) return showToast("Requires Electron desktop shell");
+    if (!window.neon) return showToast("Requires Electron desktop shell");
+    if (window.neon.pickFiles) {
+        const res = await window.neon.pickFiles([{ name: "ROMs & Packages", extensions: ["*"] }]);
+        if (!res || !res.ok || !(res.paths || []).length) return;
+        await ftpUploadLocalPaths(res.paths);
+        return;
+    }
     const fp = await window.neon.pickFile([{ name: "ROMs & Packages", extensions: ["*"] }]);
     if (!fp || !fp.ok || !fp.path) return;
-    await ftpUploadLocalPath(fp.path);
+    await ftpUploadLocalPaths([fp.path]);
 }
 
-async function ftpUploadLocalPath(localPath) {
+async function ftpPickAndUploadFolder() {
+    if (!window.neon || !window.neon.pickFolder) return showToast("Requires Electron desktop shell");
+    const res = await window.neon.pickFolder("");
+    if (!res || !res.ok || !res.path) return;
+    await ftpUploadLocalPaths([res.path]);
+}
+
+async function ftpUploadLocalPaths(localPaths) {
     const conn = _ftpConnPayload();
     const remoteDir = document.getElementById("ftp-remote-path").value || "/";
-    const res = await apiPost("/api/ftp/upload", { ...conn, local_paths: [localPath], remote_dir: remoteDir });
+    const res = await apiPost("/api/ftp/upload", { ...conn, local_paths: localPaths, remote_dir: remoteDir });
     if (!res.ok) showToast(res.error || "Upload failed");
 }
 
@@ -1172,7 +1282,7 @@ function cmdKey(e) {
 
 document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmd(); }
-    else if (e.key === "Escape") { closeCmd(); closeCfgModal(); }
+    else if (e.key === "Escape") { closeCmd(); closeCfgModal(); closeGroupSaveModal(); }
 });
 if (window.neon && window.neon.onOpenCommandPalette) {
     window.neon.onOpenCommandPalette(() => openCmd());

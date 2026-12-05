@@ -1071,6 +1071,7 @@ def find_aria2c() -> str | None:
     candidates = [
         ARIA2C_FILE,
         os.path.join(os.path.dirname(sys.executable), 'data', 'aria2c.exe'),
+        os.path.join(os.path.dirname(sys.executable), '_internal', 'data', 'aria2c.exe'),
         os.path.join(getattr(sys, '_MEIPASS', ''), 'data', 'aria2c.exe'),
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'aria2c.exe'),
     ]

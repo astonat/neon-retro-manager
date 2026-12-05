@@ -71,8 +71,10 @@ class FtpManager:
         if not host:
             raise ValueError("Console IP / Host is required")
         ftp = ftplib.FTP()
+        ftp.encoding = "utf-8"
         ftp.connect(host.strip(), int(port), timeout=timeout)
         ftp.login(user or "anonymous", password or "")
+        ftp.set_pasv(True)
         return ftp
 
     def list_dir(self, host: str, port: int, user: str, password: str, remote_path: str = "/") -> dict:
@@ -94,6 +96,15 @@ class FtpManager:
                 lines = []
                 ftp.retrlines("LIST", lines.append)
                 for line in lines:
+                    win_m = re.match(r"^\d{2}-\d{2}-\d{2,4}\s+\d{2}:\d{2}[AP]M\s+(<DIR>|\d+)\s+(.+)$", line.strip(), re.I)
+                    if win_m:
+                        kind, name = win_m.group(1), win_m.group(2).strip()
+                        if name in (".", ".."):
+                            continue
+                        is_dir = kind.upper() == "<DIR>"
+                        sz = 0 if is_dir else int(kind)
+                        entries.append({"name": name, "is_dir": is_dir, "size": sz})
+                        continue
                     parts = line.split(None, 8)
                     if len(parts) < 9:
                         continue
@@ -137,16 +148,43 @@ class FtpManager:
     def cancel_transfer(self):
         self.cancel_flag.set()
 
+    def _ensure_remote_dir(self, ftp: ftplib.FTP, remote_dir: str):
+        parts = [p for p in (remote_dir or "/").split("/") if p]
+        cur = ""
+        for p in parts:
+            cur = f"{cur}/{p}"
+            try:
+                ftp.cwd(cur)
+            except Exception:
+                try:
+                    ftp.mkd(cur)
+                except Exception:
+                    pass
+                ftp.cwd(cur)
+
     def start_upload(self, host: str, port: int, user: str, password: str, local_paths: list, remote_dir: str):
-        valid = [p for p in (local_paths or []) if p and os.path.isfile(p)]
-        if not valid:
-            raise ValueError("Select at least one local file to upload.")
+        file_pairs = []  # (local_file_path, rel_remote_subpath)
+        for raw_p in (local_paths or []):
+            if not raw_p:
+                continue
+            if os.path.isfile(raw_p):
+                file_pairs.append((raw_p, os.path.basename(raw_p)))
+            elif os.path.isdir(raw_p):
+                base_name = os.path.basename(os.path.normpath(raw_p))
+                for root_d, _, files in os.walk(raw_p):
+                    for fn in files:
+                        fp = os.path.join(root_d, fn)
+                        rel = os.path.relpath(fp, raw_p).replace("\\", "/")
+                        file_pairs.append((fp, f"{base_name}/{rel}"))
+        if not file_pairs:
+            raise ValueError("Select at least one local file or folder to upload.")
         self.cancel_flag.clear()
         job_id = str(uuid.uuid4())[:8]
-        total_bytes = sum(os.path.getsize(p) for p in valid)
+        total_bytes = sum(os.path.getsize(lp) for lp, _ in file_pairs)
+        base_remote = "/" + "/".join(p for p in (remote_dir or "/").split("/") if p)
         self.active_job = {
             "id": job_id, "direction": "upload", "status": "transferring",
-            "filename": os.path.basename(valid[0]), "done_files": 0, "total_files": len(valid),
+            "filename": os.path.basename(file_pairs[0][0]), "done_files": 0, "total_files": len(file_pairs),
             "bytes_done": 0, "total_bytes": total_bytes, "speed_mbps": 0.0, "error": "",
         }
         self.emit("ftp_progress", dict(self.active_job))
@@ -154,28 +192,37 @@ class FtpManager:
         def _worker():
             ftp = None
             t0 = time.time()
+            last_emit = 0.0
             sent_total = 0
             try:
                 ftp = self._connect(host, port, user, password, timeout=30)
-                ftp.cwd(remote_dir or "/")
-                for idx, lp in enumerate(valid):
+                self._ensure_remote_dir(ftp, base_remote)
+                for idx, (lp, rel_remote) in enumerate(file_pairs):
                     if self.cancel_flag.is_set():
                         raise InterruptedError("Cancelled by user")
                     fname = os.path.basename(lp)
-                    self.active_job["filename"] = fname
+                    sub_dir = os.path.dirname(rel_remote).replace("\\", "/")
+                    target_dir = f"{base_remote}/{sub_dir}".replace("//", "/") if sub_dir else base_remote
+                    self._ensure_remote_dir(ftp, target_dir)
+                    self.active_job["filename"] = rel_remote
                     self.active_job["done_files"] = idx
+                    self.emit("ftp_progress", dict(self.active_job))
                     with open(lp, "rb") as fh:
                         def _cb(chunk):
-                            nonlocal sent_total
+                            nonlocal sent_total, last_emit
                             if self.cancel_flag.is_set():
                                 raise InterruptedError("Cancelled by user")
                             sent_total += len(chunk)
-                            elapsed = max(0.2, time.time() - t0)
-                            self.active_job["bytes_done"] = sent_total
-                            self.active_job["speed_mbps"] = (sent_total / (1024 * 1024)) / elapsed
-                            self.emit("ftp_progress", dict(self.active_job))
+                            now = time.time()
+                            if now - last_emit >= 0.2:
+                                last_emit = now
+                                elapsed = max(0.2, now - t0)
+                                self.active_job["bytes_done"] = sent_total
+                                self.active_job["speed_mbps"] = (sent_total / (1024 * 1024)) / elapsed
+                                self.emit("ftp_progress", dict(self.active_job))
 
                         ftp.storbinary(f"STOR {fname}", fh, blocksize=131072, callback=_cb)
+                    self.active_job["bytes_done"] = sent_total
                     self.active_job["done_files"] = idx + 1
                 self.active_job["status"] = "completed"
                 self.emit("ftp_progress", dict(self.active_job))
@@ -211,22 +258,27 @@ class FtpManager:
         def _worker():
             ftp = None
             t0 = time.time()
+            last_emit = 0.0
             got_total = 0
             try:
                 ftp = self._connect(host, port, user, password, timeout=30)
                 with open(dest_path, "wb") as fh:
                     def _cb(chunk):
-                        nonlocal got_total
+                        nonlocal got_total, last_emit
                         if self.cancel_flag.is_set():
                             raise InterruptedError("Cancelled by user")
                         fh.write(chunk)
                         got_total += len(chunk)
-                        elapsed = max(0.2, time.time() - t0)
-                        self.active_job["bytes_done"] = got_total
-                        self.active_job["speed_mbps"] = (got_total / (1024 * 1024)) / elapsed
-                        self.emit("ftp_progress", dict(self.active_job))
+                        now = time.time()
+                        if now - last_emit >= 0.2:
+                            last_emit = now
+                            elapsed = max(0.2, now - t0)
+                            self.active_job["bytes_done"] = got_total
+                            self.active_job["speed_mbps"] = (got_total / (1024 * 1024)) / elapsed
+                            self.emit("ftp_progress", dict(self.active_job))
 
                     ftp.retrbinary(f"RETR {remote_file}", _cb, blocksize=131072)
+                self.active_job["bytes_done"] = got_total
                 self.active_job["done_files"] = 1
                 self.active_job["status"] = "completed"
                 self.emit("ftp_progress", dict(self.active_job))

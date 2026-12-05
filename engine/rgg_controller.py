@@ -2,10 +2,14 @@
 # Wraps engine/rgg_core.py (RomGoGetter Community Edition v0.18.3, MIT)
 # Copyright (c) 2026 Shoko / Monkey85 — MIT License retained.
 
+import copy
 import csv
+import ctypes
+import html
 import io
 import json
 import os
+import queue as _queue
 import re
 import shutil
 import subprocess
@@ -16,9 +20,64 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 
 from engine import rgg_core as core
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+ARIA2C_PROG = re.compile(
+    r"\[#\w+\s+([\d.]+[KMGT]?i?B?)/([\d.]+[KMGT]?i?B?)\((\d+)%\)"
+    r"(?:.*?CN:(\d+))?(?:.*?SD:(\d+))?.*?DL:([\d.]+[KMGT]?i?B?)(?:.*?ETA:([\w:]+))?"
+)
+
+
+def _parse_aria2_bytes(s: str) -> int:
+    s = (s or "").strip()
+    for suffix, mult in (
+        ("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10),
+        ("GB", 10 ** 9), ("MB", 10 ** 6), ("KB", 10 ** 3), ("B", 1),
+    ):
+        if s.endswith(suffix):
+            try:
+                return int(float(s[:-len(suffix)]) * mult)
+            except Exception:
+                return 0
+    try:
+        return int(float(s))
+    except Exception:
+        return 0
+
+
+def _format_aria2_speed(val) -> str | None:
+    s = str(val or "").strip()
+    if not s or s.lower() in ("0", "0m", "0k", "0b"):
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return f"{int(float(s))}M"
+    low = s.lower()
+    for suf, out_suf in (("mib", "M"), ("mb", "M"), ("kib", "K"), ("kb", "K")):
+        if low.endswith(suf):
+            num = s[:-len(suf)].strip()
+            if re.fullmatch(r"\d+(?:\.\d+)?", num):
+                return f"{int(float(num))}{out_suf}"
+    if re.fullmatch(r"\d+[KkMm]", s):
+        return s.upper()
+    return None
+
+
+def _aria2c_set_suspended(proc, suspend: bool) -> bool:
+    if os.name != "nt" or proc is None or proc.poll() is not None:
+        return False
+    kernel32 = ctypes.windll.kernel32
+    ntdll = ctypes.windll.ntdll
+    handle = kernel32.OpenProcess(0x0800, False, int(proc.pid))
+    if not handle:
+        return False
+    try:
+        fn = ntdll.NtSuspendProcess if suspend else ntdll.NtResumeProcess
+        return fn(handle) == 0
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 DEFAULT_CUSTOM_EXCLUDES = [
@@ -118,9 +177,13 @@ class RggSession:
         self.dl_slots = {}
         self.dl_stats = {
             "total": 0, "done": 0, "skipped": 0, "failed": 0,
-            "bytes_done": 0, "speed_bps": 0, "eta_s": 0, "issues": [],
+            "bytes_done": 0, "total_bytes": 0, "speed_bps": 0, "eta_s": 0, "issues": [],
         }
         self._aria2_procs = []
+        self._aria2_session_dirs = set()
+        self._completed_bytes = 0
+        self._dl_start_time = 0.0
+        self._last_dl_emit = 0.0
         self.logs = []
 
     def _log(self, msg: str, level: str = "INFO"):
@@ -266,42 +329,110 @@ class RggSession:
         self.gg_cancel.clear()
         self.gg_scanning = True
         self.gg_results = []
-        self.gg_status = f"Scanning {provider}: {root_url}..."
+        is_minerva = provider.lower().startswith("minerva") or core.is_minerva_url(root_url)
+        start = (core._minerva_group_url(root_url) if is_minerva else core._group_canonical_url(root_url)) or root_url
+        self.gg_status = f"Scanning {provider}: {start}..."
         self.emit("gg_progress", {"scanning": True, "status": self.gg_status, "count": 0})
 
         def _worker():
             found = []
+            failures = []
+            visited = 0
+            results = {}
             try:
-                is_minerva = provider.lower().startswith("minerva") or core.is_minerva_url(root_url)
-                if is_minerva:
-                    links = core._minerva_group_listing(root_url)
-                    for name, u in links:
+                seen = {start}
+                pending = {}
+                last_emit = 0.0
+
+                def _crawl(u):
+                    return core._minerva_group_listing(u) if is_minerva else core._group_directory_listing(u)
+
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    pending[pool.submit(_crawl, start)] = start
+                    while pending:
                         if self.gg_cancel.is_set():
+                            for fut in pending:
+                                fut.cancel()
                             break
-                        found.append({
-                            "name": name or core._minerva_group_name(u),
-                            "url": u,
-                            "selected": True,
-                            "exists": (name in self.groups),
-                        })
-                else:
-                    links = core._group_directory_listing(root_url)
-                    for name, u in links:
-                        if self.gg_cancel.is_set():
-                            break
-                        gname = name or core._group_name_for_url(u, root_url)
-                        found.append({
-                            "name": gname,
-                            "url": u,
-                            "selected": True,
-                            "exists": (gname in self.groups),
-                        })
+                        done, _ = wait(tuple(pending), timeout=0.3, return_when=FIRST_COMPLETED)
+                        for fut in done:
+                            url = pending.pop(fut)
+                            visited += 1
+                            try:
+                                children, count = fut.result()
+                                if is_minerva:
+                                    depth = len([x for x in urllib.parse.urlsplit(url).path.split("/") if x])
+                                    if depth >= 3 and (count or not children):
+                                        results[url] = count
+                                    for child in children:
+                                        if child in seen:
+                                            continue
+                                        if not (start.endswith("/") or child.startswith(start.rstrip("/") + "/")):
+                                            continue
+                                        seen.add(child)
+                                        child_depth = len([x for x in urllib.parse.urlsplit(child).path.split("/") if x])
+                                        if child_depth >= 3:
+                                            results[child] = 0
+                                        else:
+                                            pending[pool.submit(_crawl, child)] = child
+                                    if count and not children and depth >= 2:
+                                        results[url] = count
+                                else:
+                                    if count:
+                                        results[url] = count
+                                    for child in children:
+                                        if start.rstrip("/") == "https://lolroms.com" and url == start:
+                                            category = urllib.parse.unquote(urllib.parse.urlsplit(child).path.strip("/")).lower()
+                                            if category in ("audio", "pokéhacks", "pokehacks", "mias"):
+                                                continue
+                                        if child not in seen and (start.endswith("/") or child.startswith(start.rstrip("/") + "/")):
+                                            seen.add(child)
+                                            pending[pool.submit(_crawl, child)] = child
+                            except Exception as exc:
+                                failures.append((url, str(exc)))
+                        now = time.time()
+                        if done and (now - last_emit >= 0.35):
+                            last_emit = now
+                            self.gg_status = f"{visited} visited | {len(results)} groups | {len(failures)} errors"
+                            self.emit("gg_progress", {"scanning": True, "status": self.gg_status, "count": len(results)})
+
+                current = dict(self.groups)
+                existing_urls = {
+                    val.strip(): gname
+                    for gname, val in current.items()
+                    if isinstance(val, str)
+                }
+                taken_names = set(current.keys())
+                sorted_urls = sorted(
+                    results.keys(),
+                    key=lambda u: (core._minerva_group_name(u) if is_minerva else core._group_name_for_url(u, start)) or u,
+                )
+                for u in sorted_urls:
+                    proposed = core._minerva_group_name(u) if is_minerva else core._group_name_for_url(u, start)
+                    if not proposed:
+                        continue
+                    proposed = ("Minerva: " if is_minerva else "LoLRoms: ") + proposed
+                    name = existing_urls.get(u, proposed)
+                    if name not in current and name in taken_names:
+                        suffix = 2
+                        while f"{name} ({suffix})" in taken_names:
+                            suffix += 1
+                        name = f"{name} ({suffix})"
+                    taken_names.add(name)
+                    exists = (u in existing_urls) or (name in current)
+                    found.append({
+                        "name": name,
+                        "url": u,
+                        "selected": True,
+                        "exists": exists,
+                    })
+
                 with self.lock:
                     self.gg_results = found
                     self.gg_status = (
-                        f"Cancelled ({len(found)} found)"
+                        f"Cancelled ({len(found)} groups, {len(failures)} errors)"
                         if self.gg_cancel.is_set()
-                        else f"Found {len(found)} source directories"
+                        else f"Found {len(found)} source directories ({visited} visited, {len(failures)} errors)"
                     )
             except Exception as e:
                 self._log(f"Group Generator error: {e}", "ERROR")
@@ -475,9 +606,20 @@ class RggSession:
 
                     for i in sorted(results_by_idx.keys()):
                         entries, title = results_by_idx[i]
+                        src_url = urls[i - 1]
                         if title and not page_title:
                             page_title = title
-                        file_entries.extend(entries)
+                        if not core.is_minerva_url(src_url) and not os.path.isfile(src_url):
+                            base_u = src_url.split("#", 1)[0].rstrip("/")
+                            for e in entries:
+                                fn = e[0]
+                                sz = e[1] if len(e) > 1 else ""
+                                du = e[2] if len(e) > 2 else None
+                                if not du:
+                                    du = f"{base_u}/{urllib.parse.quote(fn, safe='')}"
+                                file_entries.append((fn, sz, du))
+                        else:
+                            file_entries.extend(entries)
 
                 for d_path in dir_lines + ([self.local_source] if self.local_source else []):
                     if os.path.isdir(d_path):
@@ -860,12 +1002,37 @@ class RggSession:
         self.emit("rgg_selection_updated", {"summary": self.summary})
 
     # ── Multi-Slot Download & Minerva Selective Torrent Engine ────────────────
+    def _emit_dl_progress(self, force: bool = False):
+        now = time.time()
+        if not force and (now - self._last_dl_emit) < 0.25:
+            return
+        with self.lock:
+            self._last_dl_emit = now
+            active_bytes = sum(int(s.get("downloaded", 0) or 0) for s in self.dl_slots.values())
+            active_speed = sum(int(s.get("speed_bps", 0) or 0) for s in self.dl_slots.values())
+            bytes_done = self._completed_bytes + active_bytes
+            elapsed = max(0.2, now - self._dl_start_time) if self._dl_start_time else 1.0
+            speed_bps = active_speed if active_speed > 0 else (int(bytes_done / elapsed) if self.dl_running else 0)
+            total_bytes = int(self.dl_stats.get("total_bytes", 0) or 0)
+            rem = max(0, total_bytes - bytes_done)
+            eta_s = int(rem / speed_bps) if (speed_bps > 0 and rem > 0) else 0
+            self.dl_stats["bytes_done"] = bytes_done
+            self.dl_stats["speed_bps"] = speed_bps
+            self.dl_stats["eta_s"] = eta_s
+            payload = {
+                "running": self.dl_running,
+                "paused": self.dl_paused,
+                "slots": copy.deepcopy(self.dl_slots) if hasattr(self, "dl_slots") else {},
+                "stats": dict(self.dl_stats),
+            }
+        self.emit("rgg_dl_progress", payload)
+
     def start_download(self, dest_override: str = None):
         if self.dl_running:
             return
         with self.lock:
             items = [
-                d["selected"] for d in self.rom_dict.values() if d.get("selected")
+                dict(d["selected"]) for d in self.rom_dict.values() if d.get("selected")
             ]
         if not items:
             raise ValueError("No ROMs selected for download.")
@@ -877,18 +1044,45 @@ class RggSession:
         self.dl_paused = False
         self.dl_running = True
         self.dl_slots = {}
+        self._completed_bytes = 0
+        self._dl_start_time = time.time()
+        self._last_dl_emit = 0.0
+        total_est = sum(core.parse_size_bytes(it.get("size", "")) for it in items)
         self.dl_stats = {
             "total": len(items), "done": 0, "skipped": 0, "failed": 0,
-            "bytes_done": 0, "speed_bps": 0, "eta_s": 0, "issues": [],
-            "dest_dir": dest_dir,
+            "bytes_done": 0, "total_bytes": total_est, "speed_bps": 0, "eta_s": 0,
+            "issues": [], "dest_dir": dest_dir,
         }
-        self.emit("rgg_dl_progress", {"running": True, "stats": self.dl_stats, "slots": self.dl_slots})
+        self._emit_dl_progress(force=True)
 
         minerva_urls = [u for u in self.urls if core.is_minerva_url(u)]
-        if minerva_urls:
-            threading.Thread(target=self._run_minerva_aria2, args=(minerva_urls, items, dest_dir), daemon=True).start()
-        else:
-            threading.Thread(target=self._run_http_pool, args=(items, dest_dir), daemon=True).start()
+        minerva_items = []
+        http_items = []
+        for it in items:
+            du = (it.get("direct_url") or "").strip()
+            if minerva_urls and not (du.startswith("http://") or du.startswith("https://") or du.startswith("local://")):
+                minerva_items.append(it)
+            else:
+                http_items.append(it)
+
+        threading.Thread(
+            target=self._run_download_coordinator,
+            args=(minerva_urls, minerva_items, http_items, dest_dir),
+            daemon=True,
+        ).start()
+
+    def _run_download_coordinator(self, minerva_urls: list, minerva_items: list, http_items: list, dest_dir: str):
+        try:
+            if minerva_items and minerva_urls:
+                self._run_minerva_aria2(minerva_urls, minerva_items, dest_dir)
+            if http_items and not self.dl_stop_event.is_set():
+                self._run_http_pool(http_items, dest_dir)
+        finally:
+            with self.lock:
+                self.dl_running = False
+                self.dl_paused = False
+                self.dl_slots = {}
+            self._emit_dl_progress(force=True)
 
     def toggle_pause(self):
         if not self.dl_running:
@@ -898,56 +1092,100 @@ class RggSession:
             self.dl_pause_event.clear()
         else:
             self.dl_pause_event.set()
-        self.emit("rgg_dl_progress", {"running": self.dl_running, "paused": self.dl_paused, "stats": self.dl_stats})
+        with self.lock:
+            procs = list(self._aria2_procs)
+        for proc in procs:
+            _aria2c_set_suspended(proc, self.dl_paused)
+        self._log("Download paused." if self.dl_paused else "Download resumed.")
+        self._emit_dl_progress(force=True)
 
     def stop_download(self):
         self.dl_stop_event.set()
         self.dl_pause_event.set()
-        for proc in list(self._aria2_procs):
+        with self.lock:
+            procs = list(self._aria2_procs)
+        for proc in procs:
             try:
+                _aria2c_set_suspended(proc, False)
                 proc.terminate()
             except Exception:
                 pass
+        for proc in procs:
+            try:
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         self._log("Download stopped by user.", "WARNING")
+        self._emit_dl_progress(force=True)
 
     def _run_http_pool(self, items: list, dest_dir: str):
         parallel = max(1, min(10, int(self.settings.get("parallel", 4))))
         retries = max(1, int(self.settings.get("retries", 3)))
         verify_mode = self.settings.get("verify_mode", "Size")
         headers = core.make_headers(self.settings.get("access") or None, self.settings.get("secret") or None)
-        base_url = self.urls[0].split("#", 1)[0].rstrip("/") + "/" if self.urls else ""
+        http_urls = [u.split("#", 1)[0].rstrip("/") + "/" for u in self.urls if not core.is_minerva_url(u) and not os.path.isdir(u)]
+        base_url = http_urls[0] if http_urls else ""
 
         all_hashes = {}
-        if base_url.startswith("http"):
-            try:
-                all_hashes = core.fetch_file_hashes(base_url, headers)
-            except Exception:
-                pass
+        if verify_mode in ("Size", "Hash"):
+            for bu in http_urls:
+                if bu.startswith("http") and not core.is_lolroms_url(bu):
+                    try:
+                        all_hashes.update(core.fetch_file_hashes(bu, headers))
+                    except Exception:
+                        pass
 
-        q_items = list(items)
-        q_lock = threading.Lock()
-        start_time = time.time()
+        q_items = _queue.Queue()
+        for it in items:
+            q_items.put(it)
 
         def worker(slot_id: int):
+            sid = str(slot_id)
             while not self.dl_stop_event.is_set():
-                self.dl_pause_event.wait()
-                with q_lock:
-                    if not q_items:
-                        break
-                    it = q_items.pop(0)
+                while not self.dl_pause_event.wait(timeout=0.2):
+                    if self.dl_stop_event.is_set():
+                        return
+                try:
+                    it = q_items.get_nowait()
+                except _queue.Empty:
+                    return
 
                 fname = it["filename"]
-                url = it.get("direct_url") or (base_url + urllib.parse.quote(fname))
+                url = it.get("direct_url") or (base_url + urllib.parse.quote(fname, safe=""))
                 dest_path = os.path.join(dest_dir, os.path.basename(fname))
                 tmp_path = dest_path + ".part"
+                expected = all_hashes.get(fname, {})
+                expected_sz = expected.get("size") or core.parse_size_bytes(it.get("size", ""))
 
+                # Pre-check existing destination per verify_mode
+                skip_reason = None
                 if os.path.exists(dest_path) and verify_mode != "Overwrite":
+                    if verify_mode == "Name":
+                        skip_reason = "exists (Name)"
+                    elif verify_mode == "Size":
+                        local_sz = os.path.getsize(dest_path)
+                        if not expected_sz or local_sz == expected_sz:
+                            skip_reason = "size ok"
+                    elif verify_mode == "Hash":
+                        if expected:
+                            v_ok, _ = core.verify_file(dest_path, expected)
+                            if v_ok:
+                                skip_reason = "hash ok"
+                        else:
+                            skip_reason = "exists (no hash)"
+                if skip_reason:
                     with self.lock:
                         self.dl_stats["skipped"] += 1
                         self.dl_stats["done"] += 1
+                        self._completed_bytes += os.path.getsize(dest_path)
+                    self._emit_dl_progress()
                     continue
 
                 ok = False
+                last_err = ""
                 for attempt in range(1, retries + 1):
                     if self.dl_stop_event.is_set():
                         break
@@ -955,46 +1193,65 @@ class RggSession:
                         if url.startswith("local://"):
                             src_p = url[len("local://"):]
                             sz = os.path.getsize(src_p)
-                            self.dl_slots[str(slot_id)] = {"filename": fname, "downloaded": 0, "total": sz, "status": "copying"}
+                            with self.lock:
+                                self.dl_slots[sid] = {
+                                    "filename": fname, "downloaded": 0, "total": sz or 1,
+                                    "speed_bps": 0, "eta": "", "status": "copying",
+                                }
+                            self._emit_dl_progress(force=True)
                             shutil.copy2(src_p, dest_path)
                             ok = True
                             break
 
                         resume_pos = os.path.getsize(tmp_path) if os.path.exists(tmp_path) else 0
                         req_h = dict(headers)
+                        if core.is_lolroms_url(url):
+                            req_h.update({
+                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                                "Referer": "https://lolroms.com/",
+                                "Accept": "*/*",
+                            })
                         if resume_pos > 0:
                             req_h["Range"] = f"bytes={resume_pos}-"
+
                         req = urllib.request.Request(url, headers=req_h)
+                        t_slot_start = time.time()
+                        slot_bytes = 0
                         with urllib.request.urlopen(req, timeout=30) as resp:
                             cl = resp.headers.get("Content-Length")
-                            total = (int(cl) + resume_pos) if cl and cl.isdigit() else core.parse_size_bytes(it.get("size", ""))
-                            downloaded = resume_pos
-                            mode = "ab" if resume_pos > 0 and resp.status == 206 else "wb"
-                            if mode == "wb":
-                                downloaded = 0
+                            total = (int(cl) + resume_pos) if (cl and cl.isdigit() and resp.status == 206) else (
+                                int(cl) if (cl and cl.isdigit()) else expected_sz
+                            )
+                            downloaded = resume_pos if resp.status == 206 else 0
+                            mode = "ab" if (resume_pos > 0 and resp.status == 206) else "wb"
                             with open(tmp_path, mode) as fh:
                                 while not self.dl_stop_event.is_set():
-                                    self.dl_pause_event.wait()
+                                    while not self.dl_pause_event.wait(timeout=0.2):
+                                        if self.dl_stop_event.is_set():
+                                            break
+                                    if self.dl_stop_event.is_set():
+                                        break
                                     chunk = resp.read(core.CHUNK_SIZE)
                                     if not chunk:
                                         break
                                     fh.write(chunk)
                                     downloaded += len(chunk)
-                                    elapsed = max(0.2, time.time() - start_time)
-                                    self.dl_slots[str(slot_id)] = {
-                                        "filename": fname,
-                                        "downloaded": downloaded,
-                                        "total": total,
-                                        "status": "downloading",
-                                    }
+                                    slot_bytes += len(chunk)
+                                    el = max(0.2, time.time() - t_slot_start)
+                                    spd = int(slot_bytes / el)
                                     with self.lock:
-                                        self.dl_stats["bytes_done"] += len(chunk)
-                                        self.dl_stats["speed_bps"] = int(self.dl_stats["bytes_done"] / elapsed)
-                                    self.emit("rgg_dl_progress", {"running": True, "slots": self.dl_slots, "stats": self.dl_stats})
+                                        self.dl_slots[sid] = {
+                                            "filename": fname,
+                                            "downloaded": downloaded,
+                                            "total": total or downloaded or 1,
+                                            "speed_bps": spd,
+                                            "eta": core.format_eta((total - downloaded) / spd) if (total > downloaded and spd > 0) else "",
+                                            "status": "downloading",
+                                        }
+                                    self._emit_dl_progress()
 
                         if self.dl_stop_event.is_set():
                             break
-                        expected = all_hashes.get(fname, {})
                         if verify_mode == "Hash" and expected:
                             v_ok, reason = core.verify_file(tmp_path, expected)
                             if not v_ok:
@@ -1003,104 +1260,333 @@ class RggSession:
                         ok = True
                         break
                     except Exception as e:
+                        last_err = str(e)
                         self._log(f"[Slot {slot_id}] {fname} attempt {attempt}/{retries} failed: {e}", "WARNING")
-                        time.sleep(1.0)
+                        if attempt < retries and not self.dl_stop_event.is_set():
+                            time.sleep(1.5)
 
-                if ok:
-                    with self.lock:
+                with self.lock:
+                    self.dl_slots.pop(sid, None)
+                    if ok:
                         self.dl_stats["done"] += 1
-                    if self.on_file_completed:
-                        try:
-                            self.on_file_completed(dest_path)
-                        except Exception as cb_err:
-                            self._log(f"Post-download hook warning: {cb_err}", "WARNING")
-                elif not self.dl_stop_event.is_set():
-                    with self.lock:
+                        if os.path.exists(dest_path):
+                            self._completed_bytes += os.path.getsize(dest_path)
+                    elif not self.dl_stop_event.is_set():
                         self.dl_stats["failed"] += 1
-                        self.dl_stats["issues"].append(f"Failed: {fname}")
-                self.dl_slots.pop(str(slot_id), None)
+                        self.dl_stats["issues"].append(f"Failed: {fname}" + (f" ({last_err})" if last_err else ""))
+                if ok and self.on_file_completed:
+                    try:
+                        self.on_file_completed(dest_path)
+                    except Exception as cb_err:
+                        self._log(f"Post-download hook warning: {cb_err}", "WARNING")
+                self._emit_dl_progress(force=True)
 
-        try:
-            with ThreadPoolExecutor(max_workers=parallel) as ex:
-                futs = [ex.submit(worker, i + 1) for i in range(parallel)]
-                for f in as_completed(futs):
-                    f.result()
-        finally:
-            self.dl_running = False
-            self.emit("rgg_dl_progress", {"running": False, "slots": {}, "stats": self.dl_stats})
+        with ThreadPoolExecutor(max_workers=parallel) as ex:
+            futs = [ex.submit(worker, i + 1) for i in range(parallel)]
+            for f in as_completed(futs):
+                f.result()
 
     def _run_minerva_aria2(self, minerva_urls: list, items: list, dest_dir: str):
         aria2c = core.find_aria2c()
         if not aria2c:
-            self.dl_stats["issues"].append("aria2c.exe missing in data/")
-            self.dl_running = False
-            self.emit("rgg_dl_progress", {"running": False, "stats": self.dl_stats})
+            msg = "aria2c.exe missing in data/ — cannot download Minerva torrents."
+            self._log(msg, "ERROR")
+            with self.lock:
+                self.dl_stats["issues"].append(msg)
+                self.dl_stats["failed"] += len(items)
+            self._emit_dl_progress(force=True)
             return
 
-        selected_names = {it["filename"] for it in items}
+        verify_mode = self.settings.get("verify_mode", "Size")
+        parallel = max(1, min(10, int(self.settings.get("parallel", 4))))
+        retries = max(1, int(self.settings.get("retries", 3)))
+        split = str(max(1, min(16, int(self.settings.get("aria2_split", 5)))))
+        spd_limit = _format_aria2_speed(self.settings.get("aria2_speed", "0"))
+
+        unmatched = {it["filename"]: it for it in items}
+        to_download = []
         temp_torrents = []
+        self._aria2_session_dirs = set()
+
         try:
             for idx, m_url in enumerate(minerva_urls):
-                if self.dl_stop_event.is_set():
+                if self.dl_stop_event.is_set() or not unmatched:
                     break
-                t_url = core.minerva_torrent_url(m_url)
-                if not t_url:
-                    continue
-                req = urllib.request.Request(t_url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    t_data = r.read()
-                subset_bytes = core.make_subset_torrent(t_data, selected_names)
-                t_path = os.path.join(dest_dir, f"neon_minerva_{idx}.torrent")
-                with open(t_path, "wb") as f:
-                    f.write(subset_bytes)
-                temp_torrents.append(t_path)
 
-                split = str(self.settings.get("aria2_split", 5))
-                speed = str(self.settings.get("aria2_speed", "0"))
-                cmd = [
-                    aria2c, "--seed-time=0", "--summary-interval=1",
-                    f"--split={split}", f"--max-overall-download-limit={speed}",
-                    f"--dir={dest_dir}", t_path,
+                torrent_data = None
+                torrent_tmp = None
+                m_clean = m_url.strip()
+                if os.path.isfile(m_clean):
+                    html_dir = os.path.dirname(os.path.abspath(m_clean))
+                    for fn in os.listdir(html_dir):
+                        if fn.lower().endswith(".torrent"):
+                            torrent_tmp = os.path.join(html_dir, fn)
+                            with open(torrent_tmp, "rb") as f:
+                                torrent_data = f.read()
+                            break
+
+                if torrent_data is None:
+                    t_url = core.minerva_torrent_url(m_clean)
+                    if not t_url:
+                        self._log(f"Could not determine Minerva torrent URL for: {m_clean}", "WARNING")
+                        continue
+                    self._log(f"Fetching Minerva torrent: {t_url}")
+                    req = urllib.request.Request(
+                        t_url,
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) Gecko/20100101 Firefox/124.0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        torrent_data = r.read()
+                    torrent_tmp = os.path.join(dest_dir, f"neon_minerva_{idx}.torrent")
+                    with open(torrent_tmp, "wb") as f:
+                        f.write(torrent_data)
+                    temp_torrents.append(torrent_tmp)
+
+                id_map = core.torrent_file_id_map(torrent_data)
+                suffix_entries = [
+                    (fp, ent) for key, ent in id_map.items() for fp in (ent[1],) if key == ent[1]
                 ]
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, creationflags=0x08000000 if os.name == "nt" else 0,
-                )
-                self._aria2_procs.append(proc)
-                for line in proc.stdout:
-                    if self.dl_stop_event.is_set():
-                        proc.terminate()
-                        break
-                    line = line.strip()
-                    if line:
-                        self._log(f"[aria2c] {line}")
-                        m_pct = re.search(r"\((\d+)%\)", line)
-                        if m_pct:
-                            self.dl_slots["aria2c"] = {
-                                "filename": os.path.basename(t_path),
-                                "downloaded": int(m_pct.group(1)),
-                                "total": 100,
-                                "status": "torrenting",
+                self._log(f"Torrent indexed {len(suffix_entries)} files; matching {len(unmatched)} selected item(s)")
+
+                for fname in list(unmatched.keys()):
+                    it = unmatched[fname]
+                    clean = html.unescape(fname)
+                    dst = os.path.join(dest_dir, os.path.basename(clean))
+                    if os.path.exists(dst) and verify_mode != "Overwrite":
+                        with self.lock:
+                            self.dl_stats["skipped"] += 1
+                            self.dl_stats["done"] += 1
+                            self._completed_bytes += os.path.getsize(dst)
+                        unmatched.pop(fname, None)
+                        continue
+
+                    rel = (it.get("direct_url") or "").strip().lstrip("./")
+                    entry = (
+                        id_map.get(rel)
+                        or id_map.get(fname)
+                        or id_map.get(clean)
+                    )
+                    if not entry and rel:
+                        norm_rel = "/" + rel.replace("\\", "/")
+                        entry = next((ent for fp, ent in suffix_entries if ("/" + fp).endswith(norm_rel)), None)
+                    if entry:
+                        file_id, full_path, length = entry
+                        to_download.append((file_id, os.path.basename(clean), full_path, length, torrent_tmp))
+                        unmatched.pop(fname, None)
+
+            for fname in sorted(unmatched.keys()):
+                msg = f"Not found in torrent: {fname}"
+                self._log(msg, "WARNING")
+                with self.lock:
+                    self.dl_stats["failed"] += 1
+                    self.dl_stats["issues"].append(msg)
+
+            if not to_download:
+                self._emit_dl_progress(force=True)
+                return
+
+            with self.lock:
+                self.dl_stats["total_bytes"] = self._completed_bytes + sum(x[3] for x in to_download)
+            self._emit_dl_progress(force=True)
+
+            q = _queue.Queue()
+            for item in to_download:
+                q.put(item)
+
+            def _slot_worker(slot_id: int):
+                sid = str(slot_id)
+                while not self.dl_stop_event.is_set():
+                    while not self.dl_pause_event.wait(timeout=0.2):
+                        if self.dl_stop_event.is_set():
+                            return
+                    try:
+                        file_id, clean_name, full_path, length, torrent_tmp = q.get_nowait()
+                    except _queue.Empty:
+                        return
+
+                    thread_rel = f"thread_{file_id}"
+                    thread_dir = os.path.join(dest_dir, thread_rel)
+                    with self.lock:
+                        self._aria2_session_dirs.add(thread_dir)
+                    os.makedirs(thread_dir, exist_ok=True)
+
+                    cmd = [
+                        aria2c, "-c",
+                        f"--select-file={file_id}",
+                        "--seed-time=0",
+                        f"--split={split}",
+                        f"--max-connection-per-server={split}",
+                        "--max-concurrent-downloads=1",
+                        "--console-log-level=notice",
+                        "--summary-interval=3600",
+                        "-d", thread_rel,
+                        "-T", torrent_tmp,
+                    ]
+                    if spd_limit:
+                        cmd.append(f"--max-download-limit={spd_limit}")
+
+                    ok = False
+                    last_err = ""
+                    for attempt in range(1, retries + 1):
+                        while not self.dl_pause_event.wait(timeout=0.2):
+                            if self.dl_stop_event.is_set():
+                                break
+                        if self.dl_stop_event.is_set():
+                            break
+
+                        with self.lock:
+                            self.dl_slots[sid] = {
+                                "filename": clean_name,
+                                "downloaded": 0,
+                                "total": length or 1,
+                                "speed_bps": 0,
+                                "peers": 0,
+                                "seeds": 0,
+                                "eta": "",
+                                "status": "connecting",
                             }
-                            self.emit("rgg_dl_progress", {"running": True, "slots": self.dl_slots, "stats": self.dl_stats})
-                proc.wait()
-                if proc.returncode == 0:
-                    self.dl_stats["done"] = len(items)
-                    if self.on_file_completed:
-                        for fn in selected_names:
-                            fp = os.path.join(dest_dir, os.path.basename(fn))
-                            if os.path.exists(fp):
-                                self.on_file_completed(fp)
+                        self._emit_dl_progress(force=True)
+
+                        rc = -1
+                        out_tail = []
+                        try:
+                            proc = subprocess.Popen(
+                                cmd,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT,
+                                text=True,
+                                bufsize=1,
+                                cwd=dest_dir,
+                                creationflags=0x08000000 if os.name == "nt" else 0,
+                            )
+                            with self.lock:
+                                self._aria2_procs.append(proc)
+                            if self.dl_paused:
+                                _aria2c_set_suspended(proc, True)
+
+                            for raw_line in proc.stdout:
+                                line = ANSI_RE.sub("", raw_line).strip()
+                                if not line:
+                                    continue
+                                out_tail.append(line)
+                                if len(out_tail) > 20:
+                                    out_tail.pop(0)
+                                m = ARIA2C_PROG.search(line)
+                                if m:
+                                    dl_b = _parse_aria2_bytes(m.group(1))
+                                    tot_b = _parse_aria2_bytes(m.group(2)) or length or 1
+                                    peers = int(m.group(4) or 0)
+                                    seeds = int(m.group(5) or 0)
+                                    spd_b = _parse_aria2_bytes(m.group(6))
+                                    eta_s = m.group(7) or ""
+                                    with self.lock:
+                                        self.dl_slots[sid] = {
+                                            "filename": clean_name,
+                                            "downloaded": min(dl_b, length) if length else dl_b,
+                                            "total": length or tot_b or 1,
+                                            "speed_bps": spd_b,
+                                            "peers": peers,
+                                            "seeds": seeds,
+                                            "eta": eta_s,
+                                            "status": "downloading" if (dl_b > 0 or spd_b > 0) else f"peers:{peers} seeds:{seeds}",
+                                        }
+                                    self._emit_dl_progress()
+                                elif "ERROR" in line:
+                                    last_err = line
+                                    self._log(f"[aria2c] {line}", "WARNING")
+
+                            proc.wait()
+                            with self.lock:
+                                if proc in self._aria2_procs:
+                                    self._aria2_procs.remove(proc)
+                            rc = proc.returncode
+                        except Exception as ex:
+                            last_err = str(ex)
+                            self._log(f"[Slot {slot_id}] aria2c error: {ex}", "WARNING")
+
+                        if self.dl_stop_event.is_set():
+                            break
+
+                        if rc == 0:
+                            found = None
+                            fallback_base = os.path.basename(full_path)
+                            for root_d, _, files in os.walk(thread_dir):
+                                for fn in files:
+                                    if fn.endswith(".aria2"):
+                                        continue
+                                    if fn == clean_name or fn == fallback_base:
+                                        found = os.path.join(root_d, fn)
+                                        break
+                                if found:
+                                    break
+                            if found:
+                                dst = os.path.join(dest_dir, clean_name)
+                                staging = dst + f".aria2c-copy-{file_id}.tmp"
+                                try:
+                                    shutil.copy2(found, staging)
+                                    actual_sz = os.path.getsize(staging)
+                                    expected_sz = os.path.getsize(found)
+                                    if actual_sz != expected_sz:
+                                        raise OSError(f"Copy size mismatch ({actual_sz} != {expected_sz})")
+                                    os.replace(staging, dst)
+                                    shutil.rmtree(thread_dir, ignore_errors=True)
+                                    with self.lock:
+                                        self._completed_bytes += actual_sz
+                                        self.dl_stats["done"] += 1
+                                        self.dl_slots.pop(sid, None)
+                                    if self.on_file_completed:
+                                        try:
+                                            self.on_file_completed(dst)
+                                        except Exception as cb_err:
+                                            self._log(f"Post-download hook warning: {cb_err}", "WARNING")
+                                    self._log(f"[aria2c] Completed: {clean_name}")
+                                    ok = True
+                                    break
+                                except Exception as copy_err:
+                                    last_err = str(copy_err)
+                                    if os.path.exists(staging):
+                                        try:
+                                            os.remove(staging)
+                                        except Exception:
+                                            pass
+                            else:
+                                last_err = "File not found in thread directory after aria2c exited 0"
+
+                        if attempt < retries and not self.dl_stop_event.is_set():
+                            self._log(f"[Slot {slot_id}] Retry {attempt}/{retries} for {clean_name}", "WARNING")
+                            shutil.rmtree(thread_dir, ignore_errors=True)
+                            os.makedirs(thread_dir, exist_ok=True)
+
+                    if not ok:
+                        shutil.rmtree(thread_dir, ignore_errors=True)
+                        with self.lock:
+                            self.dl_slots.pop(sid, None)
+                            if not self.dl_stop_event.is_set():
+                                self.dl_stats["failed"] += 1
+                                err_detail = last_err or (out_tail[-1] if out_tail else "aria2c failed")
+                                self.dl_stats["issues"].append(f"Failed: {clean_name} ({err_detail})")
+                    self._emit_dl_progress(force=True)
+
+            with ThreadPoolExecutor(max_workers=parallel) as ex:
+                futs = [ex.submit(_slot_worker, i + 1) for i in range(parallel)]
+                for f in as_completed(futs):
+                    f.result()
+
         except Exception as e:
             self._log(f"aria2c error: {e}", "ERROR")
-            self.dl_stats["issues"].append(str(e))
+            with self.lock:
+                self.dl_stats["issues"].append(str(e))
         finally:
             for tp in temp_torrents:
                 try:
                     os.remove(tp)
                 except Exception:
                     pass
-            self._aria2_procs.clear()
-            self.dl_running = False
-            self.dl_slots = {}
-            self.emit("rgg_dl_progress", {"running": False, "slots": {}, "stats": self.dl_stats})
+            for td in list(self._aria2_session_dirs):
+                try:
+                    shutil.rmtree(td, ignore_errors=True)
+                except Exception:
+                    pass
+            with self.lock:
+                self._aria2_session_dirs.clear()
+                self._aria2_procs.clear()

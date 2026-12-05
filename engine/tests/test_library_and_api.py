@@ -16,6 +16,8 @@ from engine.emu_config import (
     render_emulator_config_output,
     update_toml_text,
 )
+from engine.ftp_manager import FtpManager
+from engine.server import EventBus
 
 
 class TestLibraryAndEmu(unittest.TestCase):
@@ -80,6 +82,33 @@ class TestLibraryAndEmu(unittest.TestCase):
             self.assertEqual(fmt, "yaml")
             self.assertTrue(exists)
             self.assertGreater(len(preview), 500)
+
+    def test_empty_retrobat_and_event_bus_and_ftp_profiles(self):
+        emus = detect_installed_emulators("")
+        self.assertTrue(all(not v["installed"] for v in emus.values()))
+
+        with tempfile.TemporaryDirectory() as td:
+            messy = os.path.join(td, "messy")
+            os.makedirs(messy)
+            with open(os.path.join(messy, "Game (USA).z64"), "wb") as f:
+                f.write(b"123")
+            org = FolderOrganizer(os.path.join(td, "hist.json"))
+            with self.assertRaises(ValueError):
+                org.preview_plan([messy], "", config={"retrobat_root": "", "extra_rom_roots": [], "custom_console_paths": {}})
+
+            ftp = FtpManager(os.path.join(td, "ftp.json"))
+            profs = ftp.save_profile({"name": "MyPS3", "preset": "PS3 (webMAN / multiMAN)", "host": "192.168.1.50", "port": 21})
+            self.assertEqual(len(profs), 1)
+            self.assertEqual(profs[0]["host"], "192.168.1.50")
+            profs = ftp.delete_profile("MyPS3")
+            self.assertEqual(len(profs), 0)
+
+        eb = EventBus()
+        q = eb.subscribe()
+        for i in range(600):
+            eb.emit("rgg_dl_progress", {"i": i})
+        self.assertIn(q, eb.clients)
+        self.assertEqual(q.qsize(), 500)
 
 
 if __name__ == "__main__":

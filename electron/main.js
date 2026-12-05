@@ -96,7 +96,8 @@ function startPythonSidecar() {
     });
 
     let buf = '';
-    const timer = setTimeout(() => reject(new Error('Python sidecar startup timeout')), 15000);
+    let stderrBuf = '';
+    const timer = setTimeout(() => reject(new Error(`Python sidecar startup timeout\n${stderrBuf}`)), 30000);
 
     engineProc.stdout.on('data', (chunk) => {
       buf += chunk.toString('utf8');
@@ -114,12 +115,12 @@ function startPythonSidecar() {
       }
     });
     engineProc.stderr.on('data', (d) => {
-      // Logged silently in dev
+      stderrBuf = (stderrBuf + d.toString('utf8')).slice(-4096);
     });
     engineProc.on('exit', (code) => {
       if (!isQuitting && enginePort === 0) {
         clearTimeout(timer);
-        reject(new Error(`Sidecar exited early (${code})`));
+        reject(new Error(`Sidecar exited early (${code})\n${stderrBuf}`));
       }
     });
   });
@@ -254,10 +255,12 @@ function shutdownApp() {
       req.end();
     } catch {}
   }
-  if (engineProc && !engineProc.killed) {
-    try { engineProc.kill(); } catch {}
-  }
-  app.quit();
+  setTimeout(() => {
+    if (engineProc && !engineProc.killed) {
+      try { engineProc.kill(); } catch {}
+    }
+    app.quit();
+  }, 250);
 }
 
 ipcMain.handle('neon:switchMode', (_e, mode) => { switchMode(mode); return { ok: true, mode: activeMode }; });
@@ -297,6 +300,13 @@ ipcMain.handle('neon:pickFile', async (_e, filters) => {
   });
   return { ok: !res.canceled, path: res.filePaths && res.filePaths[0] ? res.filePaths[0] : '' };
 });
+ipcMain.handle('neon:pickFiles', async (_e, filters) => {
+  const res = await dialog.showOpenDialog(hostWin, {
+    filters: filters || [{ name: 'All Files', extensions: ['*'] }],
+    properties: ['openFile', 'multiSelections'],
+  });
+  return { ok: !res.canceled, paths: res.filePaths || [] };
+});
 ipcMain.handle('neon:syncBoxshelf', async () => syncFromEnginePort(enginePort, boxshelfApi));
 ipcMain.handle('neon:openExternal', (_e, u) => { if (typeof u === 'string' && u.startsWith('http')) shell.openExternal(u); return { ok: true }; });
 ipcMain.handle('neon:appInfo', () => ({ appRoot: APP_ROOT, dataRoot: DATA_ROOT, isPortable: IS_PORTABLE, enginePort, version: app.getVersion() }));
@@ -313,6 +323,19 @@ function sendUpdaterStatus(payload) {
   }
 }
 
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
 function initUpdater() {
   if (app.isPackaged && !IS_PORTABLE) {
     try {
@@ -323,7 +346,7 @@ function initUpdater() {
       autoUpdater.on('update-not-available', () => sendUpdaterStatus({ state: 'uptodate' }));
       autoUpdater.on('download-progress', (p) => sendUpdaterStatus({ state: 'downloading', percent: p.percent }));
       autoUpdater.on('update-downloaded', () => sendUpdaterStatus({ state: 'downloaded' }));
-      autoUpdater.on('error', () => sendUpdaterStatus({ state: 'error' }));
+      autoUpdater.on('error', (err) => sendUpdaterStatus({ state: 'error', message: String((err && err.message) || err || 'Update failed') }));
       _autoUpdater = autoUpdater;
     } catch {}
   }
@@ -343,15 +366,15 @@ function checkGithubReleaseFallback() {
           const tag = String(data.tag_name || '').replace(/^v/, '');
           if (data.html_url) _latestReleaseUrl = data.html_url;
           const cur = app.getVersion();
-          if (tag && tag !== cur) sendUpdaterStatus({ state: 'available', version: tag });
+          if (tag && compareSemver(tag, cur) > 0) sendUpdaterStatus({ state: 'available', version: tag });
           else sendUpdaterStatus({ state: 'uptodate' });
         } catch {
-          sendUpdaterStatus({ state: 'error' });
+          sendUpdaterStatus({ state: 'error', message: 'Failed to parse GitHub release response' });
         }
       });
     }
   );
-  req.on('error', () => sendUpdaterStatus({ state: 'error' }));
+  req.on('error', (err) => sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Network error') }));
 }
 
 ipcMain.handle('updater:check', async () => {

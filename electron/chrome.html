@@ -164,6 +164,7 @@
       setTimeout(() => { if (updaterState === 'uptodate') lbl.textContent = '⟳ Updates'; }, 3500);
     } else if (st.state === 'error') {
       lbl.textContent = '⟳ Updates';
+      btn.title = st.message || 'Update check failed';
     }
   });
 </script>
