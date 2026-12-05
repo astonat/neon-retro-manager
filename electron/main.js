@@ -146,7 +146,7 @@ function connectEngineEvents(port) {
 }
 
 function createHostWindow() {
-  const iconPath = path.join(APP_ROOT, 'assets', 'neon-retro.ico');
+  const iconPath = path.join(__dirname, '..', 'assets', 'neon-retro.ico');
   hostWin = new BrowserWindow({
     width: 1520,
     height: 940,
@@ -178,7 +178,7 @@ function createHostWindow() {
 
   boxshelfView = new WebContentsView({
     webPreferences: {
-      preload: path.join(APP_ROOT, 'boxshelf', 'preload.js'),
+      preload: path.join(__dirname, '..', 'boxshelf', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -231,7 +231,7 @@ function createHostWindow() {
 }
 
 function setupTray() {
-  const pngPath = path.join(APP_ROOT, 'assets', 'neon-icon-256.png');
+  const pngPath = path.join(__dirname, '..', 'assets', 'neon-icon-256.png');
   const icon = fs.existsSync(pngPath) ? nativeImage.createFromPath(pngPath).resize({ width: 32, height: 32 }) : nativeImage.createEmpty();
   tray = new Tray(icon);
   tray.setToolTip('Neon Retro Manager');

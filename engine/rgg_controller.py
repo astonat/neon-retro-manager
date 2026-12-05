@@ -1414,6 +1414,11 @@ class RggSession:
                         aria2c, "-c",
                         f"--select-file={file_id}",
                         "--seed-time=0",
+                        "--file-allocation=none",
+                        "--bt-max-peers=200",
+                        "--enable-dht=true",
+                        "--enable-peer-exchange=true",
+                        "--bt-detach-seed-only=true",
                         f"--split={split}",
                         f"--max-connection-per-server={split}",
                         "--max-concurrent-downloads=1",
@@ -1449,6 +1454,7 @@ class RggSession:
 
                         rc = -1
                         out_tail = []
+                        t_connect = time.time()
                         try:
                             proc = subprocess.Popen(
                                 cmd,
@@ -1479,6 +1485,12 @@ class RggSession:
                                     seeds = int(m.group(5) or 0)
                                     spd_b = _parse_aria2_bytes(m.group(6))
                                     eta_s = m.group(7) or ""
+                                    if dl_b > 0 or spd_b > 0:
+                                        slot_status = "downloading"
+                                    elif seeds == 0 and (time.time() - t_connect) > 20:
+                                        slot_status = f"0 seeds ({peers} peers) — try Direct HTTP (LoLROMs / Archive.org)"
+                                    else:
+                                        slot_status = f"peers:{peers} seeds:{seeds}"
                                     with self.lock:
                                         self.dl_slots[sid] = {
                                             "filename": clean_name,
@@ -1488,7 +1500,7 @@ class RggSession:
                                             "peers": peers,
                                             "seeds": seeds,
                                             "eta": eta_s,
-                                            "status": "downloading" if (dl_b > 0 or spd_b > 0) else f"peers:{peers} seeds:{seeds}",
+                                            "status": slot_status,
                                         }
                                     self._emit_dl_progress()
                                 elif "ERROR" in line:

@@ -171,6 +171,21 @@ class TestRggCore(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_generic_http_directory_index_fallback(self):
+        html_index = (
+            "<html><head><title>Index of /ps2/</title></head><body>"
+            '<a href="../">Parent Directory</a>'
+            '<a href="readme.txt">readme.txt</a>'
+            '<a href="Game%20One%20(USA).iso">Game One (USA).iso</a>'
+            '<a href="Game%20Two%20(USA).chd">Game Two (USA).chd</a>'
+            "</body></html>"
+        )
+        with patch.object(core, "fetch_page", return_value=html_index):
+            entries, title = core.fetch_archive_filenames("https://mirror.example/ps2/")
+        names = [e[0] for e in entries]
+        self.assertEqual(names, ["Game One (USA).iso", "Game Two (USA).chd"])
+        self.assertEqual(entries[0][2], "https://mirror.example/ps2/Game%20One%20(USA).iso")
+
 
 if __name__ == "__main__":
     unittest.main()

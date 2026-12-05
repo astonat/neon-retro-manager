@@ -725,7 +725,42 @@ def fetch_archive_filenames(url: str, access: str = None, secret: str = None) ->
         html_content, re.DOTALL | re.IGNORECASE
     )
     if not table_match:
-        return [], page_title
+        # Generic Apache/Nginx/Caddy/Myrient-mirror HTTP directory index fallback
+        class _GenericDirLinks(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.hrefs = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag.lower() == 'a':
+                    h = dict(attrs).get('href')
+                    if h:
+                        self.hrefs.append(h.strip())
+
+        parser = _GenericDirLinks()
+        parser.feed(html_content)
+        parser.close()
+        base_u = url.split('#', 1)[0].rstrip('/') + '/'
+        results = []
+        seen = set()
+        for href in parser.hrefs:
+            if not href or href.startswith(('?', '#', 'mailto:', 'javascript:')) or href.endswith('/'):
+                continue
+            abs_u = urljoin(base_u, html.unescape(href))
+            parts = urlsplit(abs_u)
+            if parts.scheme not in ('http', 'https'):
+                continue
+            fname = html.unescape(unquote(parts.path.rsplit('/', 1)[-1]))
+            if not fname or '.' not in fname or fname in ('..', '.'):
+                continue
+            ext = os.path.splitext(fname)[1].lower()
+            if ext in NON_GAME_EXTS:
+                continue
+            if abs_u in seen:
+                continue
+            seen.add(abs_u)
+            results.append((fname, '', abs_u))
+        return results, page_title
     results = []
     for row in re.findall(r'<tr[^>]*>(.*?)</tr>', table_match.group(1), re.DOTALL | re.IGNORECASE):
         cells = re.findall(r'<td[^>]*>(.*?)</td>', row, re.DOTALL | re.IGNORECASE)

@@ -97,6 +97,15 @@
                     </div>
                 </div>
 
+                <div class="glass-card" style="margin-bottom:14px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                    <span class="mono" style="font-size:11px;color:var(--text-secondary);">QUICK SOURCES:</span>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button class="icon-btn sm primary" onclick="quickStartSource('lolroms')">⚡ Crawl LoLROMs (Direct HTTPS — No Torrents)</button>
+                        <button class="icon-btn sm" onclick="quickStartSource('http')">🌐 Direct Archive.org / HTTP Directory</button>
+                        <button class="icon-btn sm" onclick="quickStartSource('minerva')">🧲 Crawl Minerva (Torrents)</button>
+                    </div>
+                </div>
+
                 <div class="bento-2" style="margin-bottom:14px;">
                     <div class="glass-card">
                         <div class="section-eyebrow">
@@ -167,8 +176,13 @@
                             <option value="LoLRoms">LoLRoms / Directory Index</option>
                             <option value="Minerva">Minerva Archive</option>
                         </select>
-                        <input type="text" id="gg-root-url" class="glass-input" style="flex:1;min-width:260px;" placeholder="https://minerva-archive.org/browse/Redump/ or LoLRoms root URL..." />
+                        <input type="text" id="gg-root-url" class="glass-input" style="flex:1;min-width:260px;" placeholder="https://lolroms.com/ or https://minerva-archive.org/browse/Redump/" />
                         <button class="icon-btn primary" onclick="startGroupScan()">🕷️ Scan Directory</button>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                        <button class="chip-toggle" onclick="presetGroupScan('LoLRoms','https://lolroms.com/')">⚡ LoLROMs (Direct HTTPS)</button>
+                        <button class="chip-toggle" onclick="presetGroupScan('Minerva','https://minerva-archive.org/browse/No-Intro/')">🧲 Minerva No-Intro</button>
+                        <button class="chip-toggle" onclick="presetGroupScan('Minerva','https://minerva-archive.org/browse/Redump/')">🧲 Minerva Redump</button>
                     </div>
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap;">
                         <input type="text" id="gg-filter" class="glass-input" style="width:260px;" placeholder="Filter discovered folders..." oninput="renderGroupGenTable()" />
@@ -360,6 +374,15 @@
                     <div style="display:flex;gap:8px;">
                         <button class="icon-btn" onclick="undoLastOrganize()">↺ Undo Last Move</button>
                         <button class="icon-btn primary" onclick="savePathsAndSync()">💾 Save Roots &amp; Sync Boxshelf</button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:14px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                    <span class="mono" style="font-size:11px;color:var(--text-secondary);">QUICK SOURCES:</span>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button class="icon-btn sm primary" onclick="quickStartSource('lolroms')">⚡ Crawl LoLROMs (Direct HTTPS — No Torrents)</button>
+                        <button class="icon-btn sm" onclick="quickStartSource('http')">🌐 Direct Archive.org / HTTP Directory</button>
+                        <button class="icon-btn sm" onclick="quickStartSource('minerva')">🧲 Crawl Minerva (Torrents)</button>
                     </div>
                 </div>
 

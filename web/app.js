@@ -442,6 +442,26 @@ async function runGoGet() {
     if (!res.ok) showToast(res.error || "GoGet failed");
 }
 
+function quickStartSource(kind) {
+    if (kind === "lolroms") {
+        presetGroupScan("LoLRoms", "https://lolroms.com/");
+        switchView("groups");
+    } else if (kind === "minerva") {
+        presetGroupScan("Minerva", "https://minerva-archive.org/browse/");
+        switchView("groups");
+    } else {
+        const ta = document.getElementById("rgg-urls");
+        if (ta) ta.focus();
+        showToast("Paste any Archive.org /download/ URL, LoLROMs URL, or direct HTTP ROM directory URL above, then click GoGet!", 5000);
+    }
+}
+
+function presetGroupScan(provider, url) {
+    document.getElementById("gg-provider").value = provider;
+    document.getElementById("gg-root-url").value = url;
+    startGroupScan();
+}
+
 async function softResetRgg() {
     await apiPost("/api/rgg/reset");
     await refreshRggState();
