@@ -3,469 +3,559 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Argon RetroManager</title>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <title>Neon Retro Manager</title>
     <link rel="stylesheet" href="fonts.css" />
     <link rel="stylesheet" href="styles.css" />
 </head>
-<body data-theme="leakbot" data-density="balanced" data-radius="6">
+<body data-theme="leakbot" data-accent="mono" data-density="balanced" data-radius="6">
     <div class="app-shell">
-        <!-- ==============================================================
-             LEFT SIDEBAR
-             ============================================================== -->
+        <!-- LEFT SIDEBAR -->
         <aside class="sidebar">
-            <div class="brand-row">
-                <div class="brand-left">
-                    <div class="brand-logo-disc">A</div>
-                    <div>
-                        <div class="brand-title">Argon Retro</div>
-                    </div>
-                </div>
-                <span class="brand-badge">v3.0</span>
-            </div>
+            <button class="shelf-cta" onclick="openBoxshelfView()">
+                <span>📦 Open 3D Boxshelf</span>
+                <span class="pill">Ctrl+B</span>
+            </button>
 
             <div class="nav-scroll">
-                <div class="nav-section-label">Library &amp; Audit</div>
-                <button class="nav-item active" data-view="library" onclick="switchView('library')">
-                    <span>🎮</span> Game Browser
-                    <span class="nav-badge" id="badge-catalog-count">0</span>
+                <div class="nav-section-label">RomGoGetter CE Pipeline</div>
+                <button class="nav-item active" data-view="setup" onclick="switchView('setup')">
+                    <span>⚡</span> 1. Setup &amp; Sources
                 </button>
-                <button class="nav-item" data-view="installed" onclick="switchView('installed')">
-                    <span>📂</span> Installed Audit
-                    <span class="nav-badge" id="badge-installed-count">0</span>
+                <button class="nav-item" data-view="groups" onclick="switchView('groups')">
+                    <span>🕷️</span> 2. Group Generator
                 </button>
-
-                <div class="nav-section-label">Acquire &amp; Repositories</div>
-                <button class="nav-item" data-view="scraper" onclick="switchView('scraper')">
-                    <span>🕷️</span> Minerva Scraper
+                <button class="nav-item" data-view="selection" onclick="switchView('selection')">
+                    <span>🎯</span> 3. Selection &amp; 1G1R
+                    <span class="nav-badge" id="badge-rgg-selected">0</span>
+                </button>
+                <button class="nav-item" data-view="compat" onclick="switchView('compat')">
+                    <span>🧪</span> 4. Compatibility (9)
                 </button>
                 <button class="nav-item" data-view="downloads" onclick="switchView('downloads')">
-                    <span>⬇</span> Download Queue
-                    <span class="nav-badge" id="badge-dl-count">0</span>
+                    <span>⬇</span> 5. Download Queue
+                    <span class="nav-badge" id="badge-dl-status">Idle</span>
                 </button>
-                <button class="nav-item" data-view="sources" onclick="switchView('sources')">
-                    <span>🌐</span> Repositories &amp; DB
+
+                <div class="nav-section-label">Library &amp; Organization</div>
+                <button class="nav-item" data-view="vault" onclick="switchView('vault')">
+                    <span>🎮</span> Installed Vault
+                    <span class="nav-badge" id="badge-vault-count">0</span>
+                </button>
+                <button class="nav-item" data-view="organizer" onclick="switchView('organizer')">
+                    <span>🗂️</span> Folder Organizer
                 </button>
 
                 <div class="nav-section-label">System &amp; Suite</div>
-                <button class="nav-item" data-view="paths" onclick="switchView('paths')">
-                    <span>⚙️</span> Paths &amp; Emulators
+                <button class="nav-item" data-view="emulators" onclick="switchView('emulators')">
+                    <span>⚙️</span> Emulators &amp; Keys
                     <span class="nav-badge" id="badge-emu-count">0</span>
                 </button>
-                <button class="nav-item" data-view="settings" onclick="switchView('settings')">
+                <button class="nav-item" data-view="theme" onclick="switchView('theme')">
                     <span>🎨</span> Theme Engine
                 </button>
                 <button class="nav-item" data-view="logs" onclick="switchView('logs')">
                     <span>⚠️</span> Live Logs
                     <span class="nav-badge" id="badge-error-count">0</span>
                 </button>
-
-                <div class="nav-section-label">Compatibility Portals</div>
-                <button class="nav-item" onclick="openExternalUrl('https://xenia-manager.github.io/compatibility')">
-                    <span>↗</span> Xenia Canary DB
-                </button>
-                <button class="nav-item" onclick="openExternalUrl('https://rpcs3.net/compatibility')">
-                    <span>↗</span> RPCS3 Official DB
-                </button>
-                <button class="nav-item" onclick="openExternalUrl('https://www.emuready.com/listings')">
-                    <span>↗</span> EmuReady Listings
-                </button>
             </div>
 
             <div class="sidebar-footer">
                 <div class="status-pill">
                     <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;margin-bottom:4px;">
-                        <span><span class="status-dot" id="rb-status-dot"></span><span id="rb-status-text">Checking...</span></span>
-                        <span id="active-proc-text" class="mono" style="color:var(--text-muted);font-size:10px;">Idle</span>
+                        <span><span class="status-dot" id="rb-dot"></span><span id="rb-text">Checking...</span></span>
+                        <span id="sidebar-dl-speed" class="mono" style="color:var(--text-muted);font-size:10px;">Idle</span>
                     </div>
                     <div class="mono" style="font-size:10px;color:var(--text-muted);display:flex;justify-content:space-between;">
-                        <span id="sys-cpu-text">CPU: 0%</span>
-                        <span id="sys-ram-text">RAM: 0%</span>
-                        <span id="sys-roms-text">ROMs: 0</span>
+                        <span id="sys-cpu">CPU: 0%</span>
+                        <span id="sys-ram">RAM: 0%</span>
+                        <span id="sys-roms">ROMs: 0</span>
                     </div>
                     <div id="sidebar-dl-wrap" style="display:none;margin-top:6px;">
-                        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-secondary);">
-                            <span id="sidebar-dl-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:135px;">Downloading...</span>
-                            <span id="sidebar-dl-speed" class="mono">0 MB/s</span>
-                        </div>
                         <div class="mini-progress-track"><div class="mini-progress-fill" id="sidebar-dl-bar"></div></div>
                     </div>
                 </div>
             </div>
         </aside>
 
-        <!-- ==============================================================
-             TOP BAR (FRAMELESS DRAG REGION + WINDOW CONTROLS)
-             ============================================================== -->
-        <header class="topbar">
-            <div class="topbar-left" style="display:flex;align-items:center;gap:8px;min-width:0;max-width:210px;flex-shrink:1;">
-                <button class="icon-btn" onclick="switchView('library')" title="Game Browser">⌂</button>
-                <span id="breadcrumb-text" style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Game Browser</span>
-            </div>
-
-            <div class="cmd-search-trigger" onclick="openCommandPalette()">
-                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;">🔍 Search games, consoles, Title IDs, or commands...</span>
-                <span class="kbd-shortcut">Ctrl+K</span>
-            </div>
-
-            <div class="topbar-right" style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-                <select id="topbar-console-filter" class="glass-select" onchange="onConsoleFilterChange(this.value)" title="Filter by Console">
-                    <option value="All Consoles">All Consoles</option>
-                </select>
-                <button class="icon-btn" onclick="rescanLibrary()" title="Rescan RetroBat Folders">🔄 Rescan</button>
-                <button class="icon-btn primary" onclick="launchRetroBat()" title="Launch RetroBat Frontend">🚀 RetroBat</button>
-                <div class="window-controls">
-                    <button class="win-btn" id="btn-pin-top" onclick="toggleWindowPinTop()" title="Pin Always on Top">📌</button>
-                    <button class="win-btn" onclick="windowAction('minimize')" title="Minimize">—</button>
-                    <button class="win-btn" onclick="windowAction('toggle_max')" title="Maximize / Restore">▢</button>
-                    <button class="win-btn close-tray" onclick="windowAction('hide_tray')" title="Close">✕</button>
-                </div>
-            </div>
-        </header>
-
-        <!-- ==============================================================
-             MAIN CONTENT
-             ============================================================== -->
+        <!-- MAIN CONTENT -->
         <main class="main-content">
 
-            <!-- 1. LIBRARY & INSPECTOR -->
-            <section id="view-library" class="view-pane active">
+            <!-- 1. SETUP & SOURCES (ROMGOGETTER CE) -->
+            <section id="view-setup" class="view-pane active">
                 <div class="pane-header">
                     <div>
-                        <div class="pane-title">Game Browser &amp; Emulator Config</div>
-                        <div class="pane-subtitle" id="library-summary-line">Loading RetroBat catalog...</div>
+                        <div class="pane-title">Setup &amp; Sources — RomGoGetter CE v0.18.3</div>
+                        <div class="pane-subtitle">Fetch from Archive.org, LoLROMs, Minerva Archive torrents, or local folders</div>
                     </div>
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                        <label style="font-size:11px;color:var(--text-muted);display:flex;align-items:center;gap:6px;">
-                            Zoom
-                            <input type="range" id="zoom-slider" min="175" max="320" value="235" oninput="setGridZoom(this.value)" style="width:90px;accent-color:#FFFFFF;" />
-                        </label>
-                        <button class="icon-btn" onclick="openGameModal(null)">➕ Add Game</button>
-                        <button class="icon-btn primary" onclick="switchView('scraper')">🕷️ Scrape Minerva</button>
+                    <div style="display:flex;gap:8px;">
+                        <button class="icon-btn" onclick="checkSourceHealth()">🩺 Health Check</button>
+                        <button class="icon-btn danger" onclick="softResetRgg()">↺ Soft Reset</button>
+                        <button class="icon-btn primary" id="btn-goget" onclick="runGoGet()">⚡ GoGet! (Fetch &amp; Analyze)</button>
                     </div>
                 </div>
 
-                <div class="filter-toolbar">
-                    <input type="text" id="library-search-input" class="glass-input" style="flex:1;min-width:220px;" placeholder="Filter catalog by title, console, filename, or Title ID..." oninput="renderGameGrid()" />
-                    <select id="library-status-filter" class="glass-select" onchange="renderGameGrid()">
-                        <option value="all">All Statuses</option>
-                        <option value="installed">Installed Only</option>
-                        <option value="missing">Not Downloaded</option>
-                    </select>
+                <div class="bento-2" style="margin-bottom:14px;">
+                    <div class="glass-card">
+                        <div class="section-eyebrow">
+                            <span>Source URLs (Archive.org / LoLROMs / Minerva / Local)</span>
+                            <span class="mono" id="setup-status-text" style="color:var(--text-secondary);">Idle</span>
+                        </div>
+                        <div style="display:flex;gap:6px;margin-bottom:8px;">
+                            <select id="rgg-group-select" class="glass-select" style="flex:1;" onchange="onSelectUrlGroup(this.value)">
+                                <option value="">Load Saved URL Group...</option>
+                            </select>
+                            <button class="icon-btn sm" onclick="saveCurrentUrlGroup()">💾 Save Group</button>
+                            <button class="icon-btn sm danger" onclick="deleteCurrentUrlGroup()">🗑️</button>
+                        </div>
+                        <textarea id="rgg-urls" class="glass-textarea" rows="6" style="width:100%;" placeholder="Paste Archive.org, LoLROMs, Minerva /browse/, or local folder paths (one per line)..."></textarea>
+                        <div style="display:flex;gap:6px;margin-top:8px;">
+                            <input type="text" id="rgg-local-source" class="glass-input" style="flex:1;" placeholder="Optional Local Source folder for fast copy/merge..." />
+                            <button class="icon-btn sm" onclick="pickFolderInto('rgg-local-source')">Browse</button>
+                        </div>
+                    </div>
+
+                    <div class="glass-card">
+                        <div class="section-eyebrow">Destination, Exclusions &amp; Pre-Filters</div>
+                        <div class="form-grid" style="margin-bottom:10px;">
+                            <div class="form-label">Destination Folder</div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="text" id="rgg-dest-dir" class="glass-input" style="flex:1;" placeholder="Defaults to C:\RetroManager\downloads\<Set>" />
+                                <button class="icon-btn sm" onclick="pickFolderInto('rgg-dest-dir')">Browse</button>
+                            </div>
+
+                            <div class="form-label">Exclude Local Dir</div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="text" id="rgg-exclude-dir" class="glass-input" style="flex:1;" placeholder="Optional extra folder of ROMs you already own" />
+                                <button class="icon-btn sm" onclick="pickFolderInto('rgg-exclude-dir')">Browse</button>
+                            </div>
+                        </div>
+                        <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer;">
+                            <input type="checkbox" id="rgg-use-vault-exclude" checked />
+                            Automatically exclude games already installed in your Neon Vault
+                        </label>
+                        <div class="section-eyebrow" style="margin-top:8px;">
+                            <span>Pre-Fetch Release Exclusions</span>
+                            <select id="rgg-setup-filter-mode" class="glass-select" style="padding:3px 8px;font-size:11px;">
+                                <option value="No filter">No filter (Keep all)</option>
+                                <option value="Custom">Exclude checked tags</option>
+                            </select>
+                        </div>
+                        <div id="rgg-exclude-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. GROUP GENERATOR (ROMGOGETTER CE) -->
+            <section id="view-groups" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Group Generator</div>
+                        <div class="pane-subtitle">Crawl LoLRoms / Directory indexes or Minerva Archive roots to build reusable URL groups</div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <button class="icon-btn danger" onclick="cancelGroupScan()">✕ Cancel</button>
+                        <button class="icon-btn primary" onclick="saveGeneratedGroups()">💾 Save Selected to URL Groups</button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:14px;">
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <select id="gg-provider" class="glass-select">
+                            <option value="LoLRoms">LoLRoms / Directory Index</option>
+                            <option value="Minerva">Minerva Archive</option>
+                        </select>
+                        <input type="text" id="gg-root-url" class="glass-input" style="flex:1;min-width:260px;" placeholder="https://minerva-archive.org/browse/Redump/ or LoLRoms root URL..." />
+                        <button class="icon-btn primary" onclick="startGroupScan()">🕷️ Scan Directory</button>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap;">
+                        <input type="text" id="gg-filter" class="glass-input" style="width:260px;" placeholder="Filter discovered folders..." oninput="renderGroupGenTable()" />
+                        <div style="display:flex;gap:6px;align-items:center;">
+                            <span id="gg-status-text" class="mono" style="font-size:11px;color:var(--text-secondary);">Idle</span>
+                            <button class="icon-btn sm" onclick="ggSetAll(true)">Select All</button>
+                            <button class="icon-btn sm" onclick="ggSelectNew()">Select New</button>
+                            <button class="icon-btn sm" onclick="ggSetAll(false)">Deselect All</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="glass-card">
+                    <table class="data-table">
+                        <thead><tr><th style="width:40px;">Pick</th><th>Group Name</th><th>URL</th><th>Status</th></tr></thead>
+                        <tbody id="gg-tbody"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 3. SELECTION & 1G1R CURATION -->
+            <section id="view-selection" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Selection &amp; 1G1R Curation</div>
+                        <div class="pane-subtitle">Region &amp; language filters apply before 1G1R best-revision selection</div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <button class="icon-btn" onclick="applyDatFile()">📄 Apply DAT / FixDAT</button>
+                        <button class="icon-btn" onclick="exportDatFile()">💾 Export DAT</button>
+                        <button class="icon-btn primary" onclick="switchView('downloads')">⬇ Go to Downloads</button>
+                    </div>
+                </div>
+
+                <div class="bento-4" style="margin-bottom:12px;">
+                    <div class="stat-card"><div class="stat-label">Total Titles</div><div class="stat-value" id="stat-total-titles">0</div></div>
+                    <div class="stat-card"><div class="stat-label">Selected</div><div class="stat-value" id="stat-selected">0 (0 B)</div></div>
+                    <div class="stat-card"><div class="stat-label">Non-English</div><div class="stat-value" id="stat-non-en">0</div></div>
+                    <div class="stat-card"><div class="stat-label">Locally Owned</div><div class="stat-value" id="stat-owned">0</div></div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:12px;">
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+                        <select id="sel-mode" class="glass-select" onchange="applyRggSelection()">
+                            <option value="1G1R">1G1R (Best Region/Rev)</option>
+                            <option value="All files">All files</option>
+                            <option value="None">None (Manual)</option>
+                        </select>
+                        <select id="sel-region" class="glass-select" onchange="applyRggSelection()"><option>All Regions</option></select>
+                        <select id="sel-language" class="glass-select" onchange="applyRggSelection()"><option>All Languages</option></select>
+                        <input type="text" id="sel-search" class="glass-input" style="flex:1;min-width:180px;" placeholder="Search ROM filenames..." oninput="renderSelectionTable()" />
+                        <button class="icon-btn sm" onclick="bulkToggleVisible(true)">Check Visible</button>
+                        <button class="icon-btn sm" onclick="bulkToggleVisible(false)">Uncheck Visible</button>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border-subtle);">
+                        <span class="mono" style="font-size:11px;color:var(--text-muted);">TOP-N + BUDGET:</span>
+                        <select id="topn-source" class="glass-select">
+                            <option value="RA">RetroAchievements Top</option>
+                            <option value="IGDB">IGDB Top</option>
+                        </select>
+                        <select id="topn-platform" class="glass-select" style="max-width:200px;"></select>
+                        <input type="number" id="topn-count" class="glass-input mono" value="25" style="width:75px;" title="Top N" />
+                        <input type="number" id="topn-max-gb" class="glass-input mono" value="0" step="1" style="width:85px;" title="Max GB (0 = unlimited)" placeholder="Max GB" />
+                        <button class="icon-btn sm primary" onclick="applyTopN()">Apply Top-N</button>
+                    </div>
+                </div>
+
+                <div class="glass-card">
+                    <table class="data-table">
+                        <thead><tr><th style="width:42px;">Pick</th><th>ROM / Title</th><th>Size</th><th>Status</th></tr></thead>
+                        <tbody id="selection-tbody"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 4. COMPATIBILITY MATRIX (9 EMULATORS) -->
+            <section id="view-compat" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Live Compatibility Matrix (9 Emulators)</div>
+                        <div class="pane-subtitle">Fetch compatibility databases for RPCS3, Eden, PCSX2, Azahar, CEMU, Xenia, TeknoParrot, Vita3K &amp; PPSSPP</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <select id="compat-emu-select" class="glass-select"></select>
+                        <button class="icon-btn primary" onclick="fetchCompatDb()">🧪 Fetch Compatibility</button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                    <span id="compat-status-text" class="mono" style="font-size:12px;color:var(--text-secondary);">Idle</span>
+                    <div style="display:flex;gap:6px;">
+                        <button class="icon-btn sm" onclick="applyCompatThreshold(0)">Select Perfect Only</button>
+                        <button class="icon-btn sm primary" onclick="applyCompatThreshold(1)">Select Playable+</button>
+                        <button class="icon-btn sm" onclick="applyCompatThreshold(2)">Select Ingame+</button>
+                    </div>
+                </div>
+
+                <div class="glass-card">
+                    <table class="data-table">
+                        <thead><tr><th>ROM Filename</th><th>Size</th><th>Status</th><th>Matched Title</th></tr></thead>
+                        <tbody id="compat-tbody"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- 5. DOWNLOAD QUEUE -->
+            <section id="view-downloads" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Multi-Slot Downloader &amp; Minerva Torrent Engine</div>
+                        <div class="pane-subtitle">Parallel HTTP slots, atomic .part resume, MD5/Size verification, and aria2c selective torrents</div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <button class="icon-btn" onclick="pauseResumeDownload()">⏯ Pause / Resume</button>
+                        <button class="icon-btn danger" onclick="stopRggDownload()">⏹ Stop</button>
+                        <button class="icon-btn primary" onclick="startRggDownload()">▶ Start Download</button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:14px;">
+                    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+                        <label class="form-label">Parallel (1-10): <input type="number" id="dl-parallel" class="glass-input mono" min="1" max="10" value="4" style="width:60px;" /></label>
+                        <label class="form-label">Verify:
+                            <select id="dl-verify" class="glass-select">
+                                <option value="Size">Size</option>
+                                <option value="Hash">MD5 Hash</option>
+                                <option value="Name">Name Only</option>
+                                <option value="Overwrite">Overwrite</option>
+                            </select>
+                        </label>
+                        <label class="form-label">aria2 Split: <input type="number" id="dl-aria2-split" class="glass-input mono" min="1" max="16" value="5" style="width:60px;" /></label>
+                        <label class="form-label">Speed Limit: <input type="text" id="dl-aria2-speed" class="glass-input mono" value="0" style="width:75px;" placeholder="0 or 10M" /></label>
+                        <button class="icon-btn sm" onclick="saveRggDlSettings()">💾 Save</button>
+                    </div>
+                </div>
+
+                <div class="bento-4" style="margin-bottom:14px;">
+                    <div class="stat-card"><div class="stat-label">Done / Total</div><div class="stat-value" id="dl-stat-done">0 / 0</div></div>
+                    <div class="stat-card"><div class="stat-label">Speed</div><div class="stat-value" id="dl-stat-speed">0 MB/s</div></div>
+                    <div class="stat-card"><div class="stat-label">Skipped</div><div class="stat-value" id="dl-stat-skip">0</div></div>
+                    <div class="stat-card"><div class="stat-label">Failed</div><div class="stat-value" id="dl-stat-fail">0</div></div>
+                </div>
+
+                <div id="dl-slots-container"></div>
+            </section>
+
+            <!-- 6. INSTALLED VAULT -->
+            <section id="view-vault" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Installed Games Vault</div>
+                        <div class="pane-subtitle" id="vault-summary">Scanning RetroBat and linked ROM folders...</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <input type="range" id="vault-zoom" min="175" max="320" value="230" oninput="setGridZoom(this.value)" style="width:90px;accent-color:#FFFFFF;" />
+                        <button class="icon-btn" onclick="rescanVault()">🔄 Rescan</button>
+                        <button class="icon-btn" onclick="syncBoxshelfNow()">📦 Sync Boxshelf</button>
+                        <button class="icon-btn primary" onclick="launchRetroBat()">🚀 RetroBat</button>
+                    </div>
+                </div>
+
+                <div style="display:flex;gap:8px;margin-bottom:14px;">
+                    <select id="vault-console-filter" class="glass-select" onchange="renderVaultGrid()"><option value="ALL">All Consoles</option></select>
+                    <input type="text" id="vault-search" class="glass-input" style="flex:1;" placeholder="Search installed ROMs across all linked folders..." oninput="renderVaultGrid()" />
                 </div>
 
                 <div class="library-split">
-                    <div class="games-grid" id="games-grid"></div>
-
-                    <!-- Sticky Right Inspector -->
-                    <aside class="inspector-pane" id="inspector-pane">
-                        <div style="color:var(--text-muted);text-align:center;padding:36px 12px;">
-                            Select any game card to inspect ROM status, mirrors, updates/DLC, live compatibility, and emulator config injection.
+                    <div class="games-grid" id="vault-grid"></div>
+                    <aside class="inspector-pane" id="vault-inspector">
+                        <div style="color:var(--text-muted);text-align:center;padding:30px 10px;">
+                            Select any installed game to verify CRC32/MD5, launch via its configured emulator, open its folder, or jump into 3D Boxshelf.
                         </div>
                     </aside>
                 </div>
             </section>
 
-            <!-- 2. INSTALLED RETROBAT AUDIT -->
-            <section id="view-installed" class="view-pane">
+            <!-- 7. FOLDER ORGANIZER (DUAL MODE: LINK-ONLY + DRY-RUN ORGANIZER) -->
+            <section id="view-organizer" class="view-pane">
                 <div class="pane-header">
                     <div>
-                        <div class="pane-title">Installed RetroBat Library Audit</div>
-                        <div class="pane-subtitle">Recursive ROM, update, DLC, and CRC32 integrity scanner across your RetroBat directory</div>
+                        <div class="pane-title">Unified Folder Organizer &amp; Multi-Root Sync</div>
+                        <div class="pane-subtitle">Link existing ROM roots non-destructively or run the Safe Dry-Run Organizer Wizard</div>
                     </div>
                     <div style="display:flex;gap:8px;">
-                        <button class="icon-btn" onclick="rescanLibrary()">🔄 Rescan Folders</button>
-                        <button class="icon-btn primary" onclick="autoImportInstalled()">🌐 Auto-Import &amp; Scrape Compatibility</button>
-                    </div>
-                </div>
-                <div id="installed-audit-container"></div>
-            </section>
-
-            <!-- 3. MINERVA SCRAPER -->
-            <section id="view-scraper" class="view-pane">
-                <div class="pane-header">
-                    <div>
-                        <div class="pane-title">Minerva Archive &amp; Multi-Repo Scraper</div>
-                        <div class="pane-subtitle">Browse Redump / No-Intro / CDN directories, filter by title, queue downloads, or add directly to catalog</div>
-                    </div>
-                    <div style="display:flex;gap:8px;">
-                        <button class="icon-btn" id="btn-scraper-back" onclick="scraperGoBack()" style="display:none;">← Back</button>
-                        <button class="icon-btn" onclick="openExternalUrl('https://minerva-archive.org/browse/')">↗ Open Minerva</button>
+                        <button class="icon-btn" onclick="undoLastOrganize()">↺ Undo Last Move</button>
+                        <button class="icon-btn primary" onclick="savePathsAndSync()">💾 Save Roots &amp; Sync Boxshelf</button>
                     </div>
                 </div>
 
-                <div class="glass-card" style="margin-bottom:16px;">
-                    <div style="display:grid;grid-template-columns:220px 1fr;gap:10px;margin-bottom:10px;">
-                        <select id="scrape-console-select" class="glass-select" style="max-width:none;" onchange="onScrapeConsoleChanged(this.value)"></select>
-                        <div style="display:flex;gap:8px;">
-                            <input type="text" id="scrape-url-input" class="glass-input" style="flex:1;" placeholder="https://minerva-archive.org/browse/..." />
-                            <select id="scrape-repo-presets" class="glass-select" style="max-width:210px;" onchange="if(this.value){document.getElementById('scrape-url-input').value=this.value;}">
-                                <option value="">Saved Repo Presets...</option>
+                <div class="bento-2" style="margin-bottom:14px;">
+                    <div class="glass-card">
+                        <div class="section-eyebrow">Linked ROM Roots &amp; Archive Behavior</div>
+                        <div class="form-grid" style="margin-bottom:10px;">
+                            <div class="form-label">RetroBat Root</div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="text" id="org-rb-root" class="glass-input" style="flex:1;" />
+                                <button class="icon-btn sm" onclick="pickFolderInto('org-rb-root')">Browse</button>
+                            </div>
+                            <div class="form-label">Organization Mode</div>
+                            <select id="org-mode" class="glass-select" style="max-width:none;">
+                                <option value="link_only">Link-Only (Non-Destructive)</option>
+                                <option value="organize">Organize into Console Folders</option>
                             </select>
                         </div>
-                    </div>
-                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                        <input type="text" id="scrape-query-input" class="glass-input" style="flex:1;min-width:220px;" placeholder="Game title filter (e.g. Gears of War, Demon's Souls) or blank for full directory..." onkeydown="if(event.key==='Enter') runMinervaScraper()" />
-                        <label style="font-size:11.5px;color:var(--text-secondary);display:flex;align-items:center;gap:6px;cursor:pointer;">
-                            <input type="checkbox" id="scrape-include-all" /> Include all console repos
-                        </label>
-                        <button class="icon-btn primary" onclick="runMinervaScraper()">🕷️ Scrape Minerva &amp; Repositories</button>
-                    </div>
-                </div>
-
-                <div class="glass-card" id="scrape-results-container">
-                    <div style="color:var(--text-muted);text-align:center;padding:30px;">
-                        Select a console above and click <b>Scrape Minerva &amp; Repositories</b> to index ROMs, Updates, DLC, and Torrents.
-                    </div>
-                </div>
-            </section>
-
-            <!-- 4. DOWNLOAD QUEUE -->
-            <section id="view-downloads" class="view-pane">
-                <div class="pane-header">
-                    <div>
-                        <div class="pane-title">Download Queue &amp; Mirror Engine</div>
-                        <div class="pane-subtitle">Atomic .part streaming, mirror latency selection, cancel/retry controls, and safe ZIP auto-extraction</div>
-                    </div>
-                    <button class="icon-btn" onclick="clearFinishedDownloads()">🗑️ Clear Finished</button>
-                </div>
-                <div id="downloads-list-container"></div>
-            </section>
-
-            <!-- 5. EDITABLE REPOSITORIES & DB -->
-            <section id="view-sources" class="view-pane">
-                <div class="pane-header">
-                    <div>
-                        <div class="pane-title">Editable Repositories &amp; Catalog Database</div>
-                        <div class="pane-subtitle mono">argon_sources.json</div>
-                    </div>
-                    <div style="display:flex;gap:8px;">
-                        <button class="icon-btn" onclick="formatSourcesJson()">✨ Format JSON</button>
-                        <button class="icon-btn danger" onclick="resetDefaultSources()">🔄 Reset Defaults</button>
-                        <button class="icon-btn primary" onclick="saveSourcesEditor()">💾 Save &amp; Reload</button>
-                    </div>
-                </div>
-                <div class="glass-card">
-                    <textarea id="txt-sources-json" class="glass-textarea" style="width:100%;height:calc(100vh - 210px);min-height:420px;"></textarea>
-                </div>
-            </section>
-
-            <!-- 6. PATHS, EMULATORS & PLAYNITE -->
-            <section id="view-paths" class="view-pane">
-                <div class="pane-header">
-                    <div>
-                        <div class="pane-title">Paths, Emulator Detection &amp; Playnite Bridge</div>
-                        <div class="pane-subtitle">Configure RetroBat folders, preferred per-console emulators, ZIP handling, and Playnite script plugin</div>
-                    </div>
-                    <div style="display:flex;gap:8px;">
-                        <button class="icon-btn" onclick="installPlaynitePlugin()">🔌 Install Playnite Plugin</button>
-                        <button class="icon-btn primary" onclick="savePathsConfig()">💾 Save All Settings</button>
-                    </div>
-                </div>
-
-                <div class="bento-2" style="margin-bottom:16px;">
-                    <div class="glass-card">
-                        <div class="section-eyebrow" style="margin-bottom:12px;">Core Directories &amp; Archive Behavior</div>
-                        <div class="form-grid">
-                            <div class="form-label">RetroBat Root Path</div>
-                            <div style="display:flex;gap:6px;">
-                                <input type="text" id="cfg-retrobat-root" class="glass-input" style="flex:1;" />
-                                <button class="icon-btn" onclick="pickFolderInto('cfg-retrobat-root')">Browse</button>
-                            </div>
-
-                            <div class="form-label">Playnite AppData Path</div>
-                            <div style="display:flex;gap:6px;">
-                                <input type="text" id="cfg-playnite-root" class="glass-input" style="flex:1;" />
-                                <button class="icon-btn" onclick="pickFolderInto('cfg-playnite-root')">Browse</button>
-                            </div>
-                        </div>
-                        <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">
-                            <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;cursor:pointer;">
-                                <input type="checkbox" id="cfg-auto-extract" /> Auto-extract downloaded .ZIP archives into console folder
+                        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+                            <label style="font-size:12px;color:var(--text-secondary);display:flex;gap:8px;cursor:pointer;">
+                                <input type="checkbox" id="org-auto-extract" /> Auto-extract downloaded .ZIP archives
                             </label>
-                            <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;cursor:pointer;">
-                                <input type="checkbox" id="cfg-delete-zip" /> Delete .ZIP archive after successful extraction
+                            <label style="font-size:12px;color:var(--text-secondary);display:flex;gap:8px;cursor:pointer;">
+                                <input type="checkbox" id="org-delete-zip" /> Delete .ZIP archive after successful extraction
                             </label>
                         </div>
+                        <div class="section-eyebrow">
+                            <span>Extra Linked ROM Folders</span>
+                            <button class="icon-btn sm" onclick="addExtraRomRoot()">➕ Add Folder</button>
+                        </div>
+                        <div id="extra-roots-list"></div>
                     </div>
 
                     <div class="glass-card">
-                        <div class="section-eyebrow" style="margin-bottom:10px;">
-                            <span>Detected RetroBat Emulators</span>
-                            <button class="icon-btn sm" onclick="rescanLibrary()">Refresh</button>
+                        <div class="section-eyebrow">Safe Dry-Run Organizer Wizard</div>
+                        <div class="form-grid" style="margin-bottom:10px;">
+                            <div class="form-label">Messy Source Folder</div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="text" id="wiz-src-dir" class="glass-input" style="flex:1;" placeholder="Pick folder of unsorted ROMs/ZIPs..." />
+                                <button class="icon-btn sm" onclick="pickFolderInto('wiz-src-dir')">Browse</button>
+                            </div>
+                            <div class="form-label">Operation</div>
+                            <select id="wiz-action" class="glass-select" style="max-width:none;">
+                                <option value="move">Move into console folders (Undoable)</option>
+                                <option value="copy">Copy into console folders (Keep originals)</option>
+                            </select>
                         </div>
-                        <div id="detected-emulators-list" style="max-height:175px;overflow-y:auto;"></div>
+                        <div style="display:flex;gap:14px;margin-bottom:12px;">
+                            <label style="font-size:12px;color:var(--text-secondary);display:flex;gap:6px;cursor:pointer;">
+                                <input type="checkbox" id="wiz-extract" checked /> Extract ZIPs
+                            </label>
+                            <label style="font-size:12px;color:var(--text-secondary);display:flex;gap:6px;cursor:pointer;">
+                                <input type="checkbox" id="wiz-1g1r" /> Skip duplicates via 1G1R
+                            </label>
+                        </div>
+                        <div style="display:flex;gap:8px;">
+                            <button class="icon-btn" onclick="previewOrganizePlan()">🔍 Preview Dry-Run Plan</button>
+                            <button class="icon-btn primary" id="btn-exec-org" onclick="executeOrganizePlan()" disabled>⚡ Execute Approved</button>
+                        </div>
                     </div>
+                </div>
+
+                <div class="glass-card" id="organize-preview-card" style="display:none;margin-bottom:14px;">
+                    <div class="section-eyebrow"><span id="org-plan-summary">Dry-Run Preview</span></div>
+                    <table class="data-table">
+                        <thead><tr><th>Approve</th><th>Source File</th><th>Detected Console</th><th>Action / Status</th><th>Destination</th></tr></thead>
+                        <tbody id="org-plan-tbody"></tbody>
+                    </table>
                 </div>
 
                 <div class="glass-card">
-                    <div class="section-eyebrow" style="margin-bottom:12px;">Per-Console Emulator &amp; Custom ROM Folder Overrides</div>
-                    <div id="console-paths-grid"></div>
+                    <div class="section-eyebrow">Per-Console Folder Overrides &amp; Preferred Emulators</div>
+                    <div id="console-overrides-grid"></div>
                 </div>
             </section>
 
-            <!-- 7. THEME ENGINE -->
-            <section id="view-settings" class="view-pane">
+            <!-- 8. EMULATORS, CONFIGS & API KEYS -->
+            <section id="view-emulators" class="view-pane">
                 <div class="pane-header">
                     <div>
-                        <div class="pane-title">Lumen Nova Theme &amp; Window Engine</div>
-                        <div class="pane-subtitle">Monochrome OLED surface presets, density, corner radius, and tray behavior</div>
+                        <div class="pane-title">Emulators, Bridges &amp; RomGoGetter API Keys</div>
+                        <div class="pane-subtitle">Detected RetroBat emulators, RetroBat gamelist.xml, Playnite Bridge, and external metadata keys</div>
                     </div>
-                </div>
-
-                <div class="glass-card" style="margin-bottom:16px;">
-                    <div class="section-eyebrow" style="margin-bottom:12px;">Monochrome Surface Preset</div>
-                    <div class="theme-preset-grid" id="theme-preset-grid">
-                        <button class="theme-card" data-preset="leakbot" onclick="setThemePreset('leakbot')">
-                            <div style="font-weight:700;margin-bottom:4px;">Lumen Nova</div>
-                            <div style="font-size:11px;color:var(--text-secondary);">Neutral OKLCH dark surface with crisp white accents</div>
-                        </button>
-                        <button class="theme-card" data-preset="oled" onclick="setThemePreset('oled')">
-                            <div style="font-weight:700;margin-bottom:4px;">Pure OLED #000</div>
-                            <div style="font-size:11px;color:var(--text-secondary);">Zero-backlight true black canvas &amp; hairline borders</div>
-                        </button>
-                        <button class="theme-card" data-preset="apple" onclick="setThemePreset('apple')">
-                            <div style="font-weight:700;margin-bottom:4px;">Apple Monochrome</div>
-                            <div style="font-size:11px;color:var(--text-secondary);">Soft charcoal glass layers with muted silver highlights</div>
-                        </button>
-                        <button class="theme-card" data-preset="cyberpunk" onclick="setThemePreset('cyberpunk')">
-                            <div style="font-weight:700;margin-bottom:4px;">High-Contrast Mono</div>
-                            <div style="font-size:11px;color:var(--text-secondary);">Sharp borders &amp; deep radial contrast stage</div>
-                        </button>
+                    <div style="display:flex;gap:8px;">
+                        <button class="icon-btn" onclick="syncGamelists()">📄 Sync gamelist.xml</button>
+                        <button class="icon-btn" onclick="installPlaynite()">🔌 Install Playnite Bridge</button>
+                        <button class="icon-btn primary" onclick="saveApiCredentials()">💾 Save API Keys</button>
                     </div>
                 </div>
 
                 <div class="bento-2">
                     <div class="glass-card">
-                        <div class="section-eyebrow" style="margin-bottom:12px;">Layout Density &amp; Geometry</div>
-                        <div class="form-grid">
-                            <div class="form-label">UI Density</div>
-                            <select id="set-density" class="glass-select" onchange="setThemeDensity(this.value)">
-                                <option value="compact">Compact</option>
-                                <option value="balanced">Balanced</option>
-                                <option value="comfortable">Comfortable</option>
-                            </select>
-
-                            <div class="form-label">Corner Radius</div>
-                            <select id="set-radius" class="glass-select" onchange="setThemeRadius(this.value)">
-                                <option value="0">0px (Sharp)</option>
-                                <option value="4">4px (Crisp)</option>
-                                <option value="6">6px (Standard)</option>
-                                <option value="10">10px (Rounded)</option>
-                                <option value="14">14px (Pill Cards)</option>
-                            </select>
-                        </div>
+                        <div class="section-eyebrow">Detected Emulators (RetroBat)</div>
+                        <div id="emulators-detected-list" style="max-height:420px;overflow-y:auto;"></div>
                     </div>
 
                     <div class="glass-card">
-                        <div class="section-eyebrow" style="margin-bottom:12px;">Desktop Window &amp; Tray Behavior</div>
-                        <label style="font-size:12.5px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;cursor:pointer;">
-                            <input type="checkbox" id="cfg-minimize-tray" onchange="saveWindowBehavior()" />
-                            Minimize to Windows System Tray instead of quitting when clicking ✕
-                        </label>
+                        <div class="section-eyebrow">RomGoGetter &amp; Archive Credentials</div>
+                        <div class="form-grid">
+                            <div class="form-label">Playnite AppData</div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="text" id="cfg-playnite-root" class="glass-input" style="flex:1;" />
+                                <button class="icon-btn sm" onclick="pickFolderInto('cfg-playnite-root')">Browse</button>
+                            </div>
+                            <div class="form-label">Archive.org Access</div>
+                            <input type="password" id="key-ia-access" class="glass-input mono" />
+                            <div class="form-label">Archive.org Secret</div>
+                            <input type="password" id="key-ia-secret" class="glass-input mono" />
+                            <div class="form-label">GitHub Token</div>
+                            <input type="password" id="key-gh-token" class="glass-input mono" placeholder="Optional (avoids compat rate limit)" />
+                        </div>
                     </div>
                 </div>
             </section>
 
-            <!-- 8. LIVE LOGS -->
+            <!-- 9. THEME ENGINE -->
+            <section id="view-theme" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Lumen Nova &amp; Neon Theme Engine</div>
+                        <div class="pane-subtitle">Monochrome OLED base with subtle toggleable Neon accents, density, and geometry</div>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:14px;">
+                    <div class="section-eyebrow">OLED Surface Preset</div>
+                    <div class="theme-preset-grid">
+                        <button class="theme-card" data-preset="leakbot" onclick="setAppearance({theme_preset:'leakbot'})"><b>Lumen Nova</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Neutral OKLCH dark surface</div></button>
+                        <button class="theme-card" data-preset="oled" onclick="setAppearance({theme_preset:'oled'})"><b>Pure OLED #000</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">True #000000 black canvas</div></button>
+                        <button class="theme-card" data-preset="apple" onclick="setAppearance({theme_preset:'apple'})"><b>Apple Monochrome</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Soft charcoal glass layers</div></button>
+                        <button class="theme-card" data-preset="cyberpunk" onclick="setAppearance({theme_preset:'cyberpunk'})"><b>High-Contrast Mono</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Sharp contrast borders</div></button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:14px;">
+                    <div class="section-eyebrow">Neon Accent Rim &amp; Progress Glow</div>
+                    <div class="theme-preset-grid">
+                        <button class="theme-card" data-accent-opt="mono" onclick="setAppearance({neon_accent:'mono'})"><b>Pure Monochrome</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Strict white/silver OLED</div></button>
+                        <button class="theme-card" data-accent-opt="cyan" onclick="setAppearance({neon_accent:'cyan'})"><b style="color:#00F0FF;">Electric Cyan</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Subtle #00F0FF edge rim</div></button>
+                        <button class="theme-card" data-accent-opt="violet" onclick="setAppearance({neon_accent:'violet'})"><b style="color:#A855F7;">Neon Violet</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Subtle #A855F7 edge rim</div></button>
+                        <button class="theme-card" data-accent-opt="dual" onclick="setAppearance({neon_accent:'dual'})"><b>Dual Neon</b><div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Cyan → Violet logo blend</div></button>
+                    </div>
+                </div>
+
+                <div class="glass-card">
+                    <div class="form-grid">
+                        <div class="form-label">UI Density</div>
+                        <select id="set-density" class="glass-select" onchange="setAppearance({theme_density:this.value})">
+                            <option value="compact">Compact</option><option value="balanced">Balanced</option><option value="comfortable">Comfortable</option>
+                        </select>
+                        <div class="form-label">Corner Radius</div>
+                        <select id="set-radius" class="glass-select" onchange="setAppearance({theme_radius:this.value})">
+                            <option value="0">0px (Sharp)</option><option value="4">4px</option><option value="6">6px (Standard)</option><option value="10">10px</option><option value="14">14px</option>
+                        </select>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 10. LIVE LOGS -->
             <section id="view-logs" class="view-pane">
                 <div class="pane-header">
                     <div>
-                        <div class="pane-title">Live Logs &amp; Active Processes</div>
-                        <div class="pane-subtitle mono" id="logs-proc-banner">Active Processes: 0 (Idle)</div>
+                        <div class="pane-title">Live Logs &amp; Telemetry</div>
+                        <div class="pane-subtitle">Real-time SSE event stream from RomGoGetter CE, Organizer, and RetroBat</div>
                     </div>
-                    <div style="display:flex;gap:8px;align-items:center;">
-                        <select id="log-level-filter" class="glass-select" onchange="renderLogsView()">
-                            <option value="ALL">ALL LEVELS</option>
-                            <option value="INFO">INFO</option>
-                            <option value="PROCESS">PROCESS</option>
-                            <option value="SCRAPER">SCRAPER</option>
-                            <option value="WARNING">WARNING</option>
-                            <option value="ERROR">ERROR</option>
+                    <div style="display:flex;gap:8px;">
+                        <select id="log-level-filter" class="glass-select" onchange="renderLogs()">
+                            <option value="ALL">ALL</option><option value="INFO">INFO</option><option value="WARNING">WARNING</option><option value="ERROR">ERROR</option>
                         </select>
-                        <button class="icon-btn" onclick="copyAllLogs()">📋 Copy</button>
-                        <button class="icon-btn" onclick="openLogFile()">📄 Open File</button>
+                        <button class="icon-btn" onclick="copyLogs()">📋 Copy</button>
+                        <button class="icon-btn" onclick="apiPost('/api/logs/open')">📄 Open File</button>
                         <button class="icon-btn danger" onclick="clearLogs()">🗑️ Clear</button>
                     </div>
                 </div>
                 <div class="glass-card">
-                    <pre id="logs-output" class="mono" style="font-size:11.5px;line-height:1.5;max-height:calc(100vh - 220px);overflow-y:auto;white-space:pre-wrap;color:var(--text-secondary);"></pre>
+                    <pre id="logs-pre" class="mono" style="font-size:11.5px;line-height:1.5;max-height:calc(100vh - 190px);overflow-y:auto;white-space:pre-wrap;color:var(--text-secondary);"></pre>
                 </div>
             </section>
         </main>
     </div>
 
-    <!-- ==============================================================
-         COMMAND PALETTE MODAL (Ctrl+K)
-         ============================================================== -->
-    <div class="modal-backdrop" id="modal-cmd" onclick="if(event.target===this) closeCommandPalette()">
+    <!-- COMMAND PALETTE MODAL -->
+    <div class="modal-backdrop" id="modal-cmd" onclick="if(event.target===this) closeCmd()">
         <div class="modal-card" style="max-width:560px;">
             <div style="padding:12px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;">
                 <span>🔍</span>
-                <input type="text" id="cmd-input" class="glass-input" style="border:none;background:transparent;flex:1;padding:4px;font-size:14px;" placeholder="Type a game, console, or command..." oninput="renderCommandPalette()" onkeydown="handleCmdKey(event)" />
-                <span class="kbd-shortcut">ESC</span>
+                <input type="text" id="cmd-input" class="glass-input" style="border:none;background:transparent;flex:1;padding:4px;font-size:14px;" placeholder="Jump to view, ROM, or action..." oninput="renderCmd()" onkeydown="cmdKey(event)" />
+                <span class="pill">ESC</span>
             </div>
-            <div class="modal-body" id="cmd-results" style="max-height:380px;gap:4px;"></div>
+            <div class="modal-body" id="cmd-list" style="max-height:360px;gap:4px;"></div>
         </div>
     </div>
 
-    <!-- ==============================================================
-         ADD / EDIT CATALOG GAME MODAL
-         ============================================================== -->
-    <div class="modal-backdrop" id="modal-game" onclick="if(event.target===this) closeGameModal()">
+    <!-- CONFIG PREVIEW MODAL -->
+    <div class="modal-backdrop" id="modal-cfg-preview" onclick="if(event.target===this) closeCfgModal()">
         <div class="modal-card">
-            <div class="modal-head">
-                <span id="modal-game-title">Add Catalog Game</span>
-                <button class="icon-btn sm" onclick="closeGameModal()">✕</button>
-            </div>
+            <div class="modal-head"><span>⚡ Emulator Config Preview</span><button class="icon-btn sm" onclick="closeCfgModal()">✕</button></div>
             <div class="modal-body">
-                <input type="hidden" id="mg-orig-id" />
-                <div class="form-grid">
-                    <div class="form-label">Game Title</div>
-                    <input type="text" id="mg-title" class="glass-input" placeholder="e.g. Gears of War" />
-
-                    <div class="form-label">Title ID / Code</div>
-                    <input type="text" id="mg-id" class="glass-input mono" placeholder="e.g. 4D5307D5 or BLUS30490" />
-
-                    <div class="form-label">Console</div>
-                    <select id="mg-console" class="glass-select" style="max-width:none;"></select>
-
-                    <div class="form-label">ROM Filename</div>
-                    <input type="text" id="mg-filename" class="glass-input mono" placeholder="e.g. Gears of War (USA).iso" />
-
-                    <div class="form-label">Target Version</div>
-                    <input type="text" id="mg-version" class="glass-input mono" placeholder="1.0" />
-
-                    <div class="form-label">Cover Art URL</div>
-                    <input type="text" id="mg-cover" class="glass-input" placeholder="Optional PNG/JPG URL (auto-scrapes Libretro if blank)" />
-
-                    <div class="form-label">Mirrors (one per line)</div>
-                    <textarea id="mg-mirrors" class="glass-textarea" rows="3" placeholder="https://..."></textarea>
-                </div>
+                <div id="cfg-prev-path" class="mono" style="font-size:11px;color:var(--text-secondary);"></div>
+                <pre id="cfg-prev-text" class="mono" style="background:var(--bg-base);border:1px solid var(--border-subtle);padding:10px;border-radius:6px;max-height:340px;overflow:auto;font-size:11.5px;"></pre>
             </div>
             <div class="modal-foot">
-                <button class="icon-btn" onclick="closeGameModal()">Cancel</button>
-                <button class="icon-btn primary" onclick="saveGameModal()">💾 Save Game</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- ==============================================================
-         COMPATIBILITY CONFIG PREVIEW MODAL
-         ============================================================== -->
-    <div class="modal-backdrop" id="modal-config-preview" onclick="if(event.target===this) closeConfigPreview()">
-        <div class="modal-card" style="max-width:680px;">
-            <div class="modal-head">
-                <span>⚡ Preview Emulator Config Injection</span>
-                <button class="icon-btn sm" onclick="closeConfigPreview()">✕</button>
-            </div>
-            <div class="modal-body">
-                <div class="mono" style="font-size:11px;color:var(--text-secondary);" id="cp-target-path"></div>
-                <pre id="cp-preview-text" class="mono" style="background:var(--bg-base);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:12px;max-height:360px;overflow:auto;font-size:11.5px;line-height:1.45;"></pre>
-            </div>
-            <div class="modal-foot">
-                <button class="icon-btn" onclick="closeConfigPreview()">Cancel</button>
-                <button class="icon-btn primary" onclick="confirmApplyEmuConfig()">⚡ Write Settings to Disk</button>
+                <button class="icon-btn" onclick="closeCfgModal()">Cancel</button>
+                <button class="icon-btn primary" onclick="confirmApplyCfg()">⚡ Write Settings</button>
             </div>
         </div>
     </div>

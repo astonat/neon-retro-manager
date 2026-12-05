@@ -1,58 +1,43 @@
 /* ==========================================================================
-   ARGON RETRO MANAGER v3.0 — FRONTEND CONTROLLER
-   Matches LeakBot Frameless / CreatorOS Monochrome OLED Operating Logic
+   NEON RETRO MANAGER — FRONTEND CONTROLLER (SSE + ROMGOGETTER CE + VAULT + BOXSHELF)
    ========================================================================== */
 const state = {
     config: {},
-    systems: {},
-    catalog: [],
-    installed: {},
+    systems: [],
+    library: { systems: {}, total_roms: 0 },
     emulators: {},
-    downloads: [],
+    rgg: {},
     logs: [],
-    activeProcs: {},
-    telemetry: { cpu: 0, ram: 0, total_roms: 0, retrobat_ok: false, error_count: 0 },
-    selectedGameId: null,
-    selectedConsole: "All Consoles",
-    currentView: "library",
-    scrapeHistory: [],
-    scrapeResults: [],
-    pendingConfigInject: null,
-    cmdActiveIdx: 0,
-    lastSourcesHash: ""
-};
-
-const VIEW_LABELS = {
-    library: "Game Browser",
-    installed: "Installed Audit",
-    scraper: "Minerva Scraper",
-    downloads: "Download Queue",
-    sources: "Repositories & DB",
-    paths: "Paths & Emulators",
-    settings: "Theme Engine",
-    logs: "Live Logs"
+    telemetry: {},
+    currentView: "setup",
+    selectedVaultRom: null,
+    activePlan: null,
+    pendingCfg: null,
+    cmdIdx: 0,
+    customExcludes: ["Demo", "Cheat", "Kiosk", "Beta", "Alpha", "Proto", "Prototype", "Sample", "Update"],
+    extraRoots: []
 };
 
 async function apiGet(path) {
-    const res = await fetch(path, { cache: "no-store" });
-    return await res.json();
+    const r = await fetch(path, { cache: "no-store" });
+    return await r.json();
 }
 
-async function apiPost(endpoint, payload = {}) {
+async function apiPost(path, body = {}) {
     try {
-        const res = await fetch(`/api/${endpoint}`, {
+        const r = await fetch(path, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(body)
         });
-        return await res.json();
+        return await r.json();
     } catch (e) {
-        showToast(`Request error: ${e.message}`);
+        showToast(`Error: ${e.message}`);
         return { ok: false, error: e.message };
     }
 }
 
-function escHtml(s) {
+function esc(s) {
     return String(s ?? "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
@@ -60,1017 +45,903 @@ function escHtml(s) {
         .replace(/"/g, "&quot;");
 }
 
-function showToast(msg, duration = 3200) {
-    const stack = document.getElementById("toast-stack");
+function fmtBytes(b) {
+    if (!b || b <= 0) return "0 B";
+    if (b >= 1024 ** 3) return `${(b / (1024 ** 3)).toFixed(2)} GB`;
+    if (b >= 1024 ** 2) return `${(b / (1024 ** 2)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(b / 1024))} KB`;
+}
+
+function showToast(msg, ms = 3200) {
+    const st = document.getElementById("toast-stack");
     const el = document.createElement("div");
     el.className = "toast";
     el.textContent = msg;
-    stack.appendChild(el);
-    setTimeout(() => {
-        el.style.opacity = "0";
-        el.style.transition = "opacity 0.2s ease";
-        setTimeout(() => el.remove(), 220);
-    }, duration);
+    st.appendChild(el);
+    setTimeout(() => { el.style.opacity = "0"; setTimeout(() => el.remove(), 220); }, ms);
 }
 
 /* ==========================================================================
-   FRAMELESS WINDOW CONTROLS, DRAG REGION & KEYBOARD SHORTCUTS
+   NAVIGATION, THEME & BOXSHELF BRIDGE
    ========================================================================== */
-function setupFramelessWindowControls() {
-    const topbar = document.querySelector(".topbar");
-    const brand = document.querySelector(".brand-row");
-    [topbar, brand].forEach(el => {
-        if (!el) return;
-        el.classList.add("pywebview-drag-region");
-        el.style.cursor = "grab";
-        el.addEventListener("dblclick", (e) => {
-            if (e.target.closest("button, select, input, a, .cmd-search-trigger, .window-controls")) return;
-            windowAction("toggle_max");
-        });
-    });
-
-    document.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-            e.preventDefault();
-            openCommandPalette();
-        } else if (e.key === "F11") {
-            e.preventDefault();
-            windowAction("toggle_max");
-        } else if (e.key === "Escape") {
-            closeCommandPalette();
-            closeGameModal();
-            closeConfigPreview();
-        }
-    });
-}
-
-async function windowAction(action) {
-    const res = await apiPost("window_control", { action });
-    if (action === "toggle_max" && res && res.fallback_fullscreen) {
-        if (!document.fullscreenElement) {
-            document.documentElement.requestFullscreen().catch(() => {});
-        } else {
-            document.exitFullscreen().catch(() => {});
-        }
-    }
-}
-
-async function toggleWindowPinTop() {
-    const res = await apiPost("window_control", { action: "toggle_on_top" });
-    const btn = document.getElementById("btn-pin-top");
-    if (btn && res && typeof res.on_top === "boolean") {
-        btn.classList.toggle("pin-active", res.on_top);
-        showToast(res.on_top ? "Pinned Always on Top" : "Unpinned from Top");
-    }
-}
-
-function openExternalUrl(url) {
-    apiPost("open_external", { url });
-}
-
-/* ==========================================================================
-   VIEW NAVIGATION & THEME ENGINE
-   ========================================================================== */
-function switchView(view) {
-    state.currentView = view;
+function switchView(v) {
+    state.currentView = v;
     document.querySelectorAll(".view-pane").forEach(p => p.classList.remove("active"));
-    const target = document.getElementById(`view-${view}`);
+    const target = document.getElementById(`view-${v}`);
     if (target) target.classList.add("active");
+    document.querySelectorAll(".nav-item[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === v));
 
-    document.querySelectorAll(".nav-item[data-view]").forEach(btn => {
-        btn.classList.toggle("active", btn.dataset.view === view);
-    });
-    document.getElementById("breadcrumb-text").textContent = VIEW_LABELS[view] || view;
-
-    if (view === "sources") loadSourcesEditor();
-    if (view === "logs") renderLogsView();
-    if (view === "downloads") renderDownloadsView();
-    if (view === "installed") renderInstalledAudit();
-    if (view === "paths") renderPathsView();
+    if (v === "vault") renderVaultGrid();
+    if (v === "organizer") renderOrganizerView();
+    if (v === "emulators") renderEmulatorsView();
+    if (v === "logs") renderLogs();
+    if (v === "selection") renderSelectionView();
+    if (v === "compat") renderCompatView();
+    if (v === "downloads") renderDownloadsView();
 }
 
-function applyThemeToDOM() {
-    const cfg = state.config || {};
-    const preset = cfg.theme_preset || "leakbot";
-    const density = cfg.theme_density || "balanced";
-    const radius = String(cfg.theme_radius || "6");
-    const zoom = Number(cfg.grid_zoom || 235);
-
-    document.body.setAttribute("data-theme", preset);
-    document.body.setAttribute("data-density", density);
-    document.body.setAttribute("data-radius", radius);
-    document.documentElement.style.setProperty("--grid-card-min", `${zoom}px`);
-
-    const zoomSlider = document.getElementById("zoom-slider");
-    if (zoomSlider) zoomSlider.value = String(zoom);
-    const denSel = document.getElementById("set-density");
-    if (denSel) denSel.value = density;
-    const radSel = document.getElementById("set-radius");
-    if (radSel) radSel.value = radius;
-    const minTray = document.getElementById("cfg-minimize-tray");
-    if (minTray) minTray.checked = Boolean(cfg.minimize_to_tray);
-
-    document.querySelectorAll(".theme-card[data-preset]").forEach(c => {
-        c.classList.toggle("active", c.dataset.preset === preset);
-    });
+function openBoxshelfView() {
+    if (window.neon && window.neon.switchMode) {
+        window.neon.switchMode("boxshelf");
+    } else {
+        showToast("Boxshelf 3D view is available in the Electron desktop window.");
+    }
 }
 
-async function setThemePreset(preset) {
-    state.config.theme_preset = preset;
-    applyThemeToDOM();
-    await apiPost("save_appearance", { theme_preset: preset });
+async function syncBoxshelfNow() {
+    if (window.neon && window.neon.syncBoxshelf) {
+        const res = await window.neon.syncBoxshelf();
+        showToast(res && res.ok ? "Synced ROM folders & emulators to 3D Boxshelf" : "Boxshelf sync complete");
+    } else {
+        await apiGet("/api/boxshelf/sync_map");
+        showToast("Boxshelf sync map refreshed");
+    }
 }
-async function setThemeDensity(density) {
-    state.config.theme_density = density;
-    applyThemeToDOM();
-    await apiPost("save_appearance", { theme_density: density });
+
+async function pickFolderInto(inputId) {
+    const cur = document.getElementById(inputId)?.value || "";
+    if (window.neon && window.neon.pickFolder) {
+        const res = await window.neon.pickFolder(cur);
+        if (res && res.ok && res.path) document.getElementById(inputId).value = res.path;
+    } else {
+        showToast("Folder picker requires Electron desktop shell.");
+    }
 }
-async function setThemeRadius(radius) {
-    state.config.theme_radius = radius;
-    applyThemeToDOM();
-    await apiPost("save_appearance", { theme_radius: radius });
+
+function applyAppearanceToDOM() {
+    const c = state.config || {};
+    document.body.setAttribute("data-theme", c.theme_preset || "leakbot");
+    document.body.setAttribute("data-accent", c.neon_accent || "mono");
+    document.body.setAttribute("data-density", c.theme_density || "balanced");
+    document.body.setAttribute("data-radius", String(c.theme_radius || "6"));
+    document.documentElement.style.setProperty("--grid-card-min", `${c.grid_zoom || 230}px`);
+
+    document.querySelectorAll("[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === (c.theme_preset || "leakbot")));
+    document.querySelectorAll("[data-accent-opt]").forEach(b => b.classList.toggle("active", b.dataset.accentOpt === (c.neon_accent || "mono")));
+    const d = document.getElementById("set-density"); if (d) d.value = c.theme_density || "balanced";
+    const r = document.getElementById("set-radius"); if (r) r.value = String(c.theme_radius || "6");
+    const z = document.getElementById("vault-zoom"); if (z) z.value = String(c.grid_zoom || 230);
 }
+
+async function setAppearance(patch) {
+    Object.assign(state.config, patch);
+    applyAppearanceToDOM();
+    await apiPost("/api/config/save", patch);
+}
+
 let _zoomTimer = null;
 function setGridZoom(val) {
     state.config.grid_zoom = Number(val);
     document.documentElement.style.setProperty("--grid-card-min", `${val}px`);
     clearTimeout(_zoomTimer);
-    _zoomTimer = setTimeout(() => apiPost("save_appearance", { grid_zoom: Number(val) }), 250);
-}
-async function saveWindowBehavior() {
-    const minTray = document.getElementById("cfg-minimize-tray").checked;
-    state.config.minimize_to_tray = minTray;
-    await apiPost("save_appearance", { minimize_to_tray: minTray });
-    showToast(minTray ? "Close button will minimize to System Tray" : "Close button will exit app");
+    _zoomTimer = setTimeout(() => apiPost("/api/config/save", { grid_zoom: Number(val) }), 250);
 }
 
 /* ==========================================================================
-   STATE SYNC & POLLING
+   STATE LOAD & SSE LIVE STREAM
    ========================================================================== */
-async function refreshState(forceFormSync = false) {
-    try {
-        const data = await apiGet("/api/state");
-        state.config = data.config || {};
-        state.systems = data.systems || {};
-        state.catalog = data.catalog || [];
-        state.installed = data.installed || {};
-        state.emulators = data.emulators || {};
-        state.downloads = data.downloads || [];
-        state.logs = data.logs || [];
-        state.activeProcs = data.active_processes || {};
-        state.telemetry = data.telemetry || {};
+async function loadState(syncInputs = false) {
+    const data = await apiGet("/api/state");
+    state.config = data.config || {};
+    state.systems = data.systems || [];
+    state.library = data.library || { systems: {}, total_roms: 0 };
+    state.emulators = data.emulators || {};
+    state.rgg = data.rgg || {};
+    state.logs = data.logs || [];
+    state.telemetry = data.telemetry || {};
+    state.extraRoots = listClone(state.config.extra_rom_roots || []);
 
-        applyThemeToDOM();
-        populateConsoleSelectors();
-        updateSidebarAndTelemetry();
+    applyAppearanceToDOM();
+    populateSelectors();
+    updateTelemetry();
 
-        if (forceFormSync || state.currentView === "paths") renderPathsFormValues(forceFormSync);
-        if (state.currentView === "library") renderGameGrid();
-        if (state.currentView === "installed") renderInstalledAudit();
-        if (state.currentView === "downloads") renderDownloadsView();
-        if (state.currentView === "logs") renderLogsView();
-    } catch (e) {
-        console.error("State refresh failed:", e);
+    if (syncInputs) {
+        syncRggSetupInputs();
+        renderExcludeChips();
+    }
+    if (state.currentView === "selection") renderSelectionView();
+    if (state.currentView === "compat") renderCompatView();
+    if (state.currentView === "downloads") renderDownloadsView();
+    if (state.currentView === "vault") renderVaultGrid();
+    if (state.currentView === "organizer") renderOrganizerView();
+    if (state.currentView === "emulators") renderEmulatorsView();
+    if (state.currentView === "logs") renderLogs();
+}
+
+function listClone(a) { return Array.isArray(a) ? [...a] : []; }
+
+let _selectorsDone = false;
+function populateSelectors() {
+    const grpSel = document.getElementById("rgg-group-select");
+    if (grpSel) {
+        const cur = grpSel.value;
+        const groups = Object.keys(state.rgg.groups || {}).sort();
+        grpSel.innerHTML = `<option value="">Load Saved URL Group...</option>` +
+            groups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
+        if (cur && groups.includes(cur)) grpSel.value = cur;
+    }
+
+    if (_selectorsDone) return;
+    _selectorsDone = true;
+
+    const topnPlat = document.getElementById("topn-platform");
+    if (topnPlat) {
+        const raSys = state.rgg.ra_systems || ["PlayStation 2", "PlayStation", "GameCube", "Nintendo 64", "SNES", "NES", "GBA"];
+        topnPlat.innerHTML = raSys.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+    }
+    const compatSel = document.getElementById("compat-emu-select");
+    if (compatSel) {
+        const emus = state.rgg.compat_emulators || [];
+        compatSel.innerHTML = emus.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join("");
+    }
+    const vaultFilter = document.getElementById("vault-console-filter");
+    if (vaultFilter) {
+        vaultFilter.innerHTML = `<option value="ALL">All Consoles</option>` +
+            state.systems.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
     }
 }
 
-let _consolePopulated = false;
-function populateConsoleSelectors() {
-    if (_consolePopulated || !Object.keys(state.systems).length) return;
-    _consolePopulated = true;
-
-    const names = Object.keys(state.systems);
-    const topSel = document.getElementById("topbar-console-filter");
-    const scrSel = document.getElementById("scrape-console-select");
-    const mgSel = document.getElementById("mg-console");
-
-    topSel.innerHTML = `<option value="All Consoles">All Consoles</option>` +
-        names.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join("");
-    scrSel.innerHTML = names.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join("");
-    mgSel.innerHTML = names.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join("");
-
-    if (names.includes("Xbox 360")) scrSel.value = "Xbox 360";
-    onScrapeConsoleChanged(scrSel.value);
-
-    const presets = document.getElementById("scrape-repo-presets");
-    const repos = (state.config._repo_presets || []);
-    if (repos.length) {
-        presets.innerHTML = `<option value="">Saved Repo Presets...</option>` +
-            repos.map(u => `<option value="${escHtml(u)}">${escHtml(u.replace("https://", ""))}</option>`).join("");
-    }
-}
-
-function updateSidebarAndTelemetry() {
+function updateTelemetry() {
     const t = state.telemetry || {};
-    document.getElementById("badge-catalog-count").textContent = state.catalog.length;
-    document.getElementById("badge-installed-count").textContent = t.total_roms || 0;
-    const activeDls = state.downloads.filter(d => d.status === "downloading" || d.status === "queued" || d.status === "probing");
-    document.getElementById("badge-dl-count").textContent = activeDls.length;
-    document.getElementById("badge-emu-count").textContent = Object.values(state.emulators).filter(e => e.installed).length;
+    const rgg = state.rgg || {};
+    document.getElementById("badge-rgg-selected").textContent = (rgg.summary && rgg.summary.selected_titles) || 0;
+    document.getElementById("badge-vault-count").textContent = t.total_roms || 0;
+    document.getElementById("badge-emu-count").textContent = t.emulators_installed || 0;
     document.getElementById("badge-error-count").textContent = t.error_count || 0;
+    document.getElementById("badge-dl-status").textContent = rgg.dl_running ? (rgg.dl_paused ? "Paused" : "Active") : "Idle";
 
-    const dot = document.getElementById("rb-status-dot");
-    const rbText = document.getElementById("rb-status-text");
-    const procCount = Object.keys(state.activeProcs).length;
-    dot.className = "status-dot " + (procCount > 0 ? "busy" : (t.retrobat_ok ? "online" : ""));
-    rbText.textContent = t.retrobat_ok ? "RetroBat Ready" : "RetroBat Missing";
-    document.getElementById("active-proc-text").textContent = procCount > 0 ? `${procCount} Active` : "Idle";
-
-    document.getElementById("sys-cpu-text").textContent = `CPU: ${t.cpu ?? 0}%`;
-    document.getElementById("sys-ram-text").textContent = `RAM: ${t.ram ?? 0}%`;
-    document.getElementById("sys-roms-text").textContent = `ROMs: ${t.total_roms ?? 0}`;
+    const dot = document.getElementById("rb-dot");
+    dot.className = "status-dot " + (rgg.dl_running || rgg.analyzing ? "busy" : (t.retrobat_ok ? "online" : ""));
+    document.getElementById("rb-text").textContent = t.retrobat_ok ? "RetroBat Linked" : "Custom Roots";
+    document.getElementById("sys-cpu").textContent = `CPU: ${t.cpu ?? 0}%`;
+    document.getElementById("sys-ram").textContent = `RAM: ${t.ram ?? 0}%`;
+    document.getElementById("sys-roms").textContent = `ROMs: ${t.total_roms ?? 0}`;
 
     const dlWrap = document.getElementById("sidebar-dl-wrap");
-    if (activeDls.length > 0) {
-        const cur = activeDls[0];
+    if (rgg.dl_running) {
         dlWrap.style.display = "block";
-        document.getElementById("sidebar-dl-name").textContent = cur.filename || cur.title;
-        document.getElementById("sidebar-dl-speed").textContent = `${(cur.speed_mbps || 0).toFixed(1)} MB/s`;
-        document.getElementById("sidebar-dl-bar").style.width = `${Math.round((cur.progress || 0) * 100)}%`;
+        const stats = rgg.dl_stats || {};
+        const pct = stats.total ? Math.round(((stats.done || 0) / stats.total) * 100) : 0;
+        document.getElementById("sidebar-dl-speed").textContent = `${((stats.speed_bps || 0) / (1024 * 1024)).toFixed(1)} MB/s`;
+        document.getElementById("sidebar-dl-bar").style.width = `${pct}%`;
     } else {
         dlWrap.style.display = "none";
+        document.getElementById("sidebar-dl-speed").textContent = "Idle";
+    }
+}
+
+function connectSSE() {
+    const es = new EventSource("/api/events");
+    es.addEventListener("log", (e) => {
+        try {
+            state.logs.push(JSON.parse(e.data));
+            if (state.logs.length > 400) state.logs.shift();
+            if (state.currentView === "logs") renderLogs();
+        } catch {}
+    });
+    es.addEventListener("rgg_analysis_progress", (e) => {
+        const d = JSON.parse(e.data);
+        const st = document.getElementById("setup-status-text");
+        if (st) st.textContent = d.status || "Fetching...";
+    });
+    es.addEventListener("rgg_analysis_done", async (e) => {
+        await refreshRggState();
+        const d = JSON.parse(e.data);
+        if (d.error) showToast(`Analysis failed: ${d.error}`);
+        else if (!d.reset) {
+            showToast(`Indexed ${d.count || 0} ROMs`);
+            switchView("selection");
+        }
+    });
+    es.addEventListener("rgg_selection_updated", () => refreshRggState());
+    es.addEventListener("rgg_compat_progress", async (e) => {
+        const d = JSON.parse(e.data);
+        const el = document.getElementById("compat-status-text");
+        if (el) el.textContent = d.status || "";
+        if (!d.fetching) await refreshRggState();
+    });
+    es.addEventListener("rgg_dl_progress", (e) => {
+        const d = JSON.parse(e.data);
+        state.rgg.dl_running = d.running;
+        if (d.paused !== undefined) state.rgg.dl_paused = d.paused;
+        if (d.slots) state.rgg.dl_slots = d.slots;
+        if (d.stats) state.rgg.dl_stats = d.stats;
+        updateTelemetry();
+        if (state.currentView === "downloads") renderDownloadsView();
+    });
+    es.addEventListener("gg_progress", async (e) => {
+        const d = JSON.parse(e.data);
+        const el = document.getElementById("gg-status-text");
+        if (el) el.textContent = d.status || "";
+        if (!d.scanning) await refreshRggState();
+    });
+    es.addEventListener("library_updated", () => loadState(false));
+}
+
+async function refreshRggState() {
+    state.rgg = await apiGet("/api/rgg/state");
+    populateSelectors();
+    updateTelemetry();
+    if (state.currentView === "selection") renderSelectionView();
+    if (state.currentView === "compat") renderCompatView();
+    if (state.currentView === "groups") renderGroupGenTable();
+    if (state.currentView === "downloads") renderDownloadsView();
+    const st = document.getElementById("setup-status-text");
+    if (st) st.textContent = state.rgg.analysis_status || "Idle";
+}
+
+/* ==========================================================================
+   1. SETUP & SOURCES (ROMGOGETTER CE)
+   ========================================================================== */
+function syncRggSetupInputs() {
+    const r = state.rgg;
+    document.getElementById("rgg-urls").value = (r.urls || []).join("\n");
+    document.getElementById("rgg-dest-dir").value = r.dest_base || "";
+    document.getElementById("rgg-local-source").value = r.local_source || "";
+    document.getElementById("rgg-exclude-dir").value = r.exclude_dir || "";
+    document.getElementById("rgg-use-vault-exclude").checked = r.use_vault_exclude !== false;
+    document.getElementById("rgg-setup-filter-mode").value = r.setup_filter_mode || "No filter";
+    document.getElementById("dl-parallel").value = (r.settings && r.settings.parallel) || 4;
+    document.getElementById("dl-verify").value = (r.settings && r.settings.verify_mode) || "Size";
+    document.getElementById("dl-aria2-split").value = (r.settings && r.settings.aria2_split) || 5;
+    document.getElementById("dl-aria2-speed").value = (r.settings && r.settings.aria2_speed) || "0";
+}
+
+function renderExcludeChips() {
+    const allTags = ["Demo", "Cheat", "Kiosk", "Beta", "Alpha", "Proto", "Prototype", "Sample", "Update"];
+    const box = document.getElementById("rgg-exclude-chips");
+    box.innerHTML = allTags.map(t => {
+        const active = state.customExcludes.includes(t);
+        return `<button class="chip-toggle ${active ? "active" : ""}" onclick="toggleExcludeChip('${t}')">${t}</button>`;
+    }).join("");
+}
+
+function toggleExcludeChip(tag) {
+    if (state.customExcludes.includes(tag)) state.customExcludes = state.customExcludes.filter(x => x !== tag);
+    else state.customExcludes.push(tag);
+    renderExcludeChips();
+}
+
+function onSelectUrlGroup(name) {
+    if (!name) return;
+    const raw = (state.rgg.groups || {})[name] || "";
+    document.getElementById("rgg-urls").value = raw;
+}
+
+async function saveCurrentUrlGroup() {
+    const name = prompt("Enter a name for this URL Group:");
+    if (!name) return;
+    const urls = document.getElementById("rgg-urls").value.split("\n").map(s => s.trim()).filter(Boolean);
+    const res = await apiPost("/api/rgg/group/save", { name, urls });
+    if (res.ok) {
+        state.rgg.groups = res.groups;
+        populateSelectors();
+        document.getElementById("rgg-group-select").value = name;
+        showToast(`Saved URL Group "${name}"`);
+    }
+}
+
+async function deleteCurrentUrlGroup() {
+    const name = document.getElementById("rgg-group-select").value;
+    if (!name || !confirm(`Delete URL Group "${name}"?`)) return;
+    const res = await apiPost("/api/rgg/group/delete", { name });
+    if (res.ok) {
+        state.rgg.groups = res.groups;
+        populateSelectors();
+        showToast(`Deleted "${name}"`);
+    }
+}
+
+async function checkSourceHealth() {
+    const urls = document.getElementById("rgg-urls").value.split("\n").map(s => s.trim()).filter(Boolean);
+    if (!urls.length) return showToast("Enter at least one URL to check.");
+    showToast("Checking source health...");
+    const res = await apiPost("/api/rgg/health", { urls });
+    const summary = (res.results || []).map(r => `${r.ok ? "✓" : "✕"} ${r.status}`).join(" | ");
+    showToast(summary || "Done", 5000);
+}
+
+async function runGoGet() {
+    const payload = {
+        urls: document.getElementById("rgg-urls").value.split("\n").map(s => s.trim()).filter(Boolean),
+        dest_base: document.getElementById("rgg-dest-dir").value.trim(),
+        local_source: document.getElementById("rgg-local-source").value.trim(),
+        exclude_dir: document.getElementById("rgg-exclude-dir").value.trim(),
+        use_vault_exclude: document.getElementById("rgg-use-vault-exclude").checked,
+        setup_filter_mode: document.getElementById("rgg-setup-filter-mode").value,
+        custom_excludes: state.customExcludes
+    };
+    await apiPost("/api/rgg/settings", { dest_dir: payload.dest_base, local_source: payload.local_source });
+    const res = await apiPost("/api/rgg/analyze", payload);
+    if (!res.ok) showToast(res.error || "GoGet failed");
+}
+
+async function softResetRgg() {
+    await apiPost("/api/rgg/reset");
+    await refreshRggState();
+    showToast("RomGoGetter session reset");
+}
+
+/* ==========================================================================
+   2. GROUP GENERATOR
+   ========================================================================== */
+async function startGroupScan() {
+    const provider = document.getElementById("gg-provider").value;
+    const root_url = document.getElementById("gg-root-url").value.trim();
+    if (!root_url) return showToast("Enter a root URL to scan");
+    await apiPost("/api/rgg/gg/scan", { provider, root_url });
+}
+
+async function cancelGroupScan() { await apiPost("/api/rgg/gg/cancel"); }
+
+function renderGroupGenTable() {
+    const q = (document.getElementById("gg-filter").value || "").toLowerCase();
+    const rows = (state.rgg.gg_results || []).filter(r => !q || `${r.name} ${r.url}`.toLowerCase().includes(q));
+    document.getElementById("gg-tbody").innerHTML = rows.slice(0, 300).map((r, idx) => `
+        <tr>
+            <td><input type="checkbox" ${r.selected ? "checked" : ""} onchange="rggToggleGg(${idx}, this.checked)" /></td>
+            <td style="font-weight:600;">${esc(r.name)}</td>
+            <td class="mono" style="font-size:11px;color:var(--text-secondary);">${esc(r.url)}</td>
+            <td><span class="pill ${r.exists ? "" : "hi"}">${r.exists ? "Saved" : "New"}</span></td>
+        </tr>
+    `).join("");
+}
+
+function rggToggleGg(idx, checked) {
+    if (state.rgg.gg_results && state.rgg.gg_results[idx]) state.rgg.gg_results[idx].selected = checked;
+}
+function ggSetAll(v) { (state.rgg.gg_results || []).forEach(r => r.selected = v); renderGroupGenTable(); }
+function ggSelectNew() { (state.rgg.gg_results || []).forEach(r => r.selected = !r.exists); renderGroupGenTable(); }
+async function saveGeneratedGroups() {
+    const res = await apiPost("/api/rgg/gg/save_selected", { items: state.rgg.gg_results || [] });
+    if (res.ok) {
+        state.rgg.groups = res.groups;
+        populateSelectors();
+        showToast(`Saved ${res.saved || 0} URL group(s)`);
     }
 }
 
 /* ==========================================================================
-   TAB 1: GAME BROWSER & INSPECTOR
+   3. SELECTION & 1G1R
    ========================================================================== */
-function onConsoleFilterChange(val) {
-    state.selectedConsole = val;
-    renderGameGrid();
+function renderSelectionView() {
+    const r = state.rgg;
+    const sum = r.summary || {};
+    document.getElementById("stat-total-titles").textContent = sum.total_titles || 0;
+    document.getElementById("stat-selected").textContent = `${sum.selected_titles || 0} (${sum.selected_size || "0 B"})`;
+    document.getElementById("stat-non-en").textContent = sum.non_english_titles || 0;
+    document.getElementById("stat-owned").textContent = sum.excluded_files || 0;
+
+    const regSel = document.getElementById("sel-region");
+    const langSel = document.getElementById("sel-language");
+    regSel.innerHTML = (r.available_regions || ["All Regions"]).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+    langSel.innerHTML = (r.available_languages || ["All Languages"]).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+    regSel.value = r.region_filter || "All Regions";
+    langSel.value = r.language_filter || "All Languages";
+    document.getElementById("sel-mode").value = r.mode || "1G1R";
+
+    renderSelectionTable();
 }
 
-function getGameInstallStatus(game) {
-    const sys = state.installed[game.system_folder] || { roms: [], updates: [], dlcs: [] };
-    const romNames = sys.roms.map(r => r.name.toLowerCase());
-    const targetName = (game.filename || "").toLowerCase();
-    const isInstalled = targetName && romNames.some(r => r === targetName || r.startsWith(targetName.replace(/\.[^.]+$/, "")));
-    const upd = game.update;
-    const hasUpdate = !upd || sys.updates.map(u => u.toLowerCase()).includes((upd.filename || "").toLowerCase());
-    const missingDlcs = (game.dlc || []).filter(d => !sys.dlcs.map(x => x.toLowerCase()).includes((d.filename || "").toLowerCase()));
-    return { isInstalled, hasUpdate, missingDlcs };
+function renderSelectionTable() {
+    const q = (document.getElementById("sel-search").value || "").toLowerCase();
+    const rows = (state.rgg.rows || []).filter(r => !q || r.filename.toLowerCase().includes(q));
+    window._visibleSelectionKeys = rows.map(r => r.key);
+    document.getElementById("selection-tbody").innerHTML = rows.slice(0, 400).map(r => `
+        <tr>
+            <td><input type="checkbox" ${r.selected ? "checked" : ""} onchange="toggleSingleRow('${esc(r.key)}', this.checked)" /></td>
+            <td style="font-weight:${r.selected ? 700 : 400};color:${r.selected ? "var(--text-primary)" : "var(--text-secondary)"};">${esc(r.filename)}</td>
+            <td class="mono">${esc(r.size || "--")}</td>
+            <td><span class="pill ${r.selected ? "solid" : ""}">${r.selected ? "Selected" : (r.non_english ? "Non-EN" : "Skipped")}</span></td>
+        </tr>
+    `).join("");
 }
 
-function coverSrcFor(game) {
-    const params = new URLSearchParams({
-        title: game.title || "",
-        console: game.console || "",
-        url: game.cover_url || ""
+async function applyRggSelection() {
+    const res = await apiPost("/api/rgg/select", {
+        mode: document.getElementById("sel-mode").value,
+        region: document.getElementById("sel-region").value,
+        language: document.getElementById("sel-language").value
     });
-    return `/api/cover?${params.toString()}`;
+    if (res.ok && res.state) { state.rgg = res.state; renderSelectionView(); updateTelemetry(); }
 }
 
-function renderGameGrid() {
-    const grid = document.getElementById("games-grid");
-    const q = (document.getElementById("library-search-input").value || "").trim().toLowerCase();
-    const statusFilter = document.getElementById("library-status-filter").value;
+async function toggleSingleRow(key, selected) {
+    await apiPost("/api/rgg/toggle_rows", { keys: [key], selected });
+    await refreshRggState();
+}
 
-    const filtered = state.catalog.filter(g => {
-        if (state.selectedConsole !== "All Consoles" && g.console !== state.selectedConsole) return false;
-        if (q) {
-            const hay = `${g.title} ${g.console} ${g.id} ${g.filename}`.toLowerCase();
-            if (!hay.includes(q)) return false;
-        }
-        const st = getGameInstallStatus(g);
-        if (statusFilter === "installed" && !st.isInstalled) return false;
-        if (statusFilter === "missing" && st.isInstalled) return false;
-        return true;
+async function bulkToggleVisible(selected) {
+    const keys = (window._visibleSelectionKeys || []).slice(0, 1000);
+    if (!keys.length) return;
+    await apiPost("/api/rgg/toggle_rows", { keys, selected });
+    await refreshRggState();
+}
+
+async function applyDatFile() {
+    if (!window.neon || !window.neon.pickFile) return showToast("Requires Electron desktop shell");
+    const fp = await window.neon.pickFile();
+    if (!fp || !fp.ok || !fp.path) return;
+    const res = await apiPost("/api/rgg/dat/apply", { path: fp.path });
+    if (res.ok) { await refreshRggState(); showToast(`DAT matched ${res.matched} title(s)`); }
+}
+
+async function exportDatFile() {
+    const res = await apiPost("/api/rgg/dat/export", { scope: "selected" });
+    if (res.ok && res.xml) {
+        const blob = new Blob([res.xml], { type: "application/xml" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "neon_retro_export.dat";
+        a.click();
+        showToast("Exported XML DAT file");
+    }
+}
+
+async function applyTopN() {
+    const res = await apiPost("/api/rgg/top_n", {
+        source: document.getElementById("topn-source").value,
+        platform: document.getElementById("topn-platform").value,
+        top_n: Number(document.getElementById("topn-count").value || 25),
+        max_size_gb: Number(document.getElementById("topn-max-gb").value || 0)
     });
+    if (res.ok) { await refreshRggState(); showToast(`Top-N matched ${res.matched} of ${res.ranked} titles`); }
+}
 
-    document.getElementById("library-summary-line").textContent =
-        `${filtered.length} of ${state.catalog.length} catalog titles • ${state.telemetry.total_roms || 0} ROMs indexed in RetroBat`;
+/* ==========================================================================
+   4. COMPATIBILITY MATRIX
+   ========================================================================== */
+async function fetchCompatDb() {
+    const emu = document.getElementById("compat-emu-select").value;
+    await apiPost("/api/rgg/compat/fetch", { emulator: emu });
+}
 
-    if (!filtered.length) {
-        grid.innerHTML = `<div class="glass-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:36px;">
-            No games match this filter. Try scraping <b>Minerva Archive</b> or clicking <b>➕ Add Game</b>.
+function renderCompatView() {
+    document.getElementById("compat-status-text").textContent = state.rgg.compat_status || "Idle";
+    const rows = state.rgg.compat_results || [];
+    document.getElementById("compat-tbody").innerHTML = rows.slice(0, 300).map(r => `
+        <tr>
+            <td style="font-weight:600;">${esc(r.filename)}</td>
+            <td class="mono">${esc(r.size)}</td>
+            <td><span class="pill ${r.rank <= 1 ? "solid" : ""}">${esc(r.status)}</span></td>
+            <td style="color:var(--text-secondary);">${esc(r.matched)}</td>
+        </tr>
+    `).join("");
+}
+
+async function applyCompatThreshold(maxRank) {
+    await apiPost("/api/rgg/compat/threshold", { max_rank: maxRank });
+    await refreshRggState();
+    showToast("Updated selection by compatibility threshold");
+}
+
+/* ==========================================================================
+   5. DOWNLOAD QUEUE
+   ========================================================================== */
+async function saveRggDlSettings() {
+    await apiPost("/api/rgg/settings", {
+        parallel: Number(document.getElementById("dl-parallel").value || 4),
+        verify_mode: document.getElementById("dl-verify").value,
+        aria2_split: Number(document.getElementById("dl-aria2-split").value || 5),
+        aria2_speed: document.getElementById("dl-aria2-speed").value.trim() || "0"
+    });
+    showToast("Saved downloader settings");
+}
+
+async function startRggDownload() {
+    const res = await apiPost("/api/rgg/download/start", {});
+    if (res.ok) showToast("Download engine started");
+    else showToast(res.error || "Could not start downloads");
+}
+async function pauseResumeDownload() { await apiPost("/api/rgg/download/pause", {}); }
+async function stopRggDownload() { await apiPost("/api/rgg/download/stop", {}); }
+
+function renderDownloadsView() {
+    const st = state.rgg.dl_stats || {};
+    document.getElementById("dl-stat-done").textContent = `${st.done || 0} / ${st.total || 0}`;
+    document.getElementById("dl-stat-speed").textContent = `${((st.speed_bps || 0) / (1024 * 1024)).toFixed(2)} MB/s`;
+    document.getElementById("dl-stat-skip").textContent = st.skipped || 0;
+    document.getElementById("dl-stat-fail").textContent = st.failed || 0;
+
+    const slots = Object.entries(state.rgg.dl_slots || {});
+    const box = document.getElementById("dl-slots-container");
+    if (!slots.length) {
+        box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-muted);padding:32px;">
+            No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>.
         </div>`;
-    } else {
-        grid.innerHTML = filtered.map(g => {
-            const st = getGameInstallStatus(g);
-            const compatEntries = Object.entries(g.compatibility || {});
-            const primaryCompat = compatEntries.length ? `${compatEntries[0][0]}: ${compatEntries[0][1].status || "Unknown"}` : "Unchecked";
-            const isSelected = state.selectedGameId === g.id;
-            return `
-                <div class="game-card ${isSelected ? "selected" : ""}" onclick="selectGame('${escHtml(g.id)}')">
-                    <div class="game-cover-box">
-                        <img src="${coverSrcFor(g)}" alt="${escHtml(g.title)}" loading="lazy" />
-                        <span class="cover-badge-tl">${escHtml((g.system_folder || "").toUpperCase())}</span>
-                        <span class="cover-badge-tr">${st.isInstalled ? "INSTALLED" : "REMOTE"}</span>
-                    </div>
-                    <div class="game-card-body">
-                        <div class="game-card-title" title="${escHtml(g.title)}">${escHtml(g.title)}</div>
-                        <div class="game-card-sub">
-                            <span>${escHtml(g.console)}</span>
-                            <span class="mono">${escHtml(g.id || "N/A")}</span>
-                        </div>
-                        <div class="game-card-pills">
-                            <span class="pill ${st.isInstalled ? "solid" : ""}">${st.isInstalled ? "✓ ROM" : "⬇ ROM"}</span>
-                            <span class="pill">${escHtml(primaryCompat)}</span>
-                            ${!st.hasUpdate ? `<span class="pill hi">Update Ready</span>` : ""}
-                            ${st.missingDlcs.length ? `<span class="pill hi">${st.missingDlcs.length} DLC</span>` : ""}
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join("");
-    }
-
-    if (state.selectedGameId) {
-        const g = state.catalog.find(x => x.id === state.selectedGameId);
-        if (g) renderInspector(g);
-    } else if (filtered.length > 0 && !state.selectedGameId) {
-        selectGame(filtered[0].id, false);
-    }
-}
-
-function selectGame(gameId, rerenderGrid = true) {
-    state.selectedGameId = gameId;
-    const g = state.catalog.find(x => x.id === gameId);
-    if (rerenderGrid) {
-        document.querySelectorAll(".game-card").forEach(c => c.classList.remove("selected"));
-        renderGameGrid();
         return;
     }
-    if (g) renderInspector(g);
+    box.innerHTML = slots.map(([sid, s]) => {
+        const pct = s.total > 0 ? Math.min(100, Math.round((s.downloaded / s.total) * 100)) : 0;
+        return `
+            <div class="glass-card" style="margin-bottom:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <div><b>[Slot ${esc(sid)}]</b> ${esc(s.filename)}</div>
+                    <span class="pill solid">${pct}% • ${esc(s.status)}</span>
+                </div>
+                <div class="mini-progress-track"><div class="mini-progress-fill" style="width:${pct}%;"></div></div>
+            </div>
+        `;
+    }).join("");
 }
 
-function renderInspector(game) {
-    const pane = document.getElementById("inspector-pane");
-    const st = getGameInstallStatus(game);
-    const compat = game.compatibility || {};
-    const emuNames = Object.keys(compat);
-    const activeEmu = window._inspectorEmu && compat[window._inspectorEmu] ? window._inspectorEmu : (emuNames[0] || "");
-    const activeProfile = activeEmu ? compat[activeEmu] : null;
+/* ==========================================================================
+   6. INSTALLED VAULT
+   ========================================================================== */
+function renderVaultGrid() {
+    const sysFilter = document.getElementById("vault-console-filter").value;
+    const q = (document.getElementById("vault-search").value || "").toLowerCase();
+    const allRoms = [];
+    for (const [sid, sdata] of Object.entries((state.library && state.library.systems) || {})) {
+        if (sysFilter !== "ALL" && sid !== sysFilter) continue;
+        for (const r of (sdata.roms || [])) {
+            if (q && !`${r.name} ${sdata.name}`.toLowerCase().includes(q)) continue;
+            allRoms.push({ ...r, sys_id: sid, sys_name: sdata.name });
+        }
+    }
 
-    pane.innerHTML = `
-        <div class="inspector-hero">
-            <img class="inspector-cover" src="${coverSrcFor(game)}" alt="${escHtml(game.title)}" />
+    document.getElementById("vault-summary").textContent = `${allRoms.length} game(s) across linked RetroBat & custom folders`;
+    const grid = document.getElementById("vault-grid");
+    if (!allRoms.length) {
+        grid.innerHTML = `<div class="glass-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:32px;">
+            No installed ROMs found for this filter. Link folders in <b>Folder Organizer</b> or download games with <b>RomGoGetter CE</b>.
+        </div>`;
+        return;
+    }
+
+    grid.innerHTML = allRoms.slice(0, 300).map((r, idx) => {
+        const isSel = state.selectedVaultRom && state.selectedVaultRom.path === r.path;
+        const covUrl = `/api/cover?title=${encodeURIComponent(r.title || r.name)}&sys_id=${encodeURIComponent(r.sys_id)}`;
+        return `
+            <div class="game-card ${isSel ? "selected" : ""}" onclick="selectVaultRom(${idx})">
+                <div class="game-cover-box">
+                    <img src="${covUrl}" alt="${esc(r.name)}" loading="lazy" />
+                    <span class="cover-badge-tl">${esc(r.sys_id.toUpperCase())}</span>
+                </div>
+                <div class="game-card-body">
+                    <div class="game-card-title">${esc(r.title || r.name)}</div>
+                    <div style="font-size:11px;color:var(--text-secondary);display:flex;justify-content:space-between;">
+                        <span>${esc(r.sys_name)}</span>
+                        <span class="mono">${esc(r.size_label)}</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join("");
+    window._vaultDisplayed = allRoms;
+}
+
+function selectVaultRom(idx) {
+    const r = (window._vaultDisplayed || [])[idx];
+    if (!r) return;
+    state.selectedVaultRom = r;
+    renderVaultGrid();
+    const covUrl = `/api/cover?title=${encodeURIComponent(r.title || r.name)}&sys_id=${encodeURIComponent(r.sys_id)}`;
+    document.getElementById("vault-inspector").innerHTML = `
+        <div style="display:flex;gap:12px;">
+            <img src="${covUrl}" style="width:88px;height:120px;object-fit:cover;border-radius:6px;border:1px solid var(--border-subtle);" />
             <div style="min-width:0;flex:1;">
-                <div style="font-size:17px;font-weight:800;line-height:1.25;margin-bottom:4px;">${escHtml(game.title)}</div>
-                <div class="mono" style="font-size:11px;color:var(--text-secondary);margin-bottom:8px;">
-                    ${escHtml(game.console)} (/${escHtml(game.system_folder)}) • ${escHtml(game.id)}
-                </div>
-                <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                    <span class="pill ${st.isInstalled ? "solid" : ""}">${st.isInstalled ? "✓ Installed" : "Not Downloaded"}</span>
-                    <span class="pill">v${escHtml(game.latest_version || "1.0")}</span>
-                </div>
-                <div style="display:flex;gap:6px;margin-top:10px;">
-                    <button class="icon-btn sm" onclick="openGameModal('${escHtml(game.id)}')">✏️ Edit</button>
-                    <button class="icon-btn sm danger" onclick="deleteCatalogGame('${escHtml(game.id)}')">🗑️ Remove</button>
-                </div>
+                <div style="font-size:16px;font-weight:800;">${esc(r.title || r.name)}</div>
+                <div class="mono" style="font-size:11px;color:var(--text-secondary);margin:4px 0;">${esc(r.sys_name)} • ${esc(r.size_label)}</div>
+                <div class="mono" style="font-size:10px;color:var(--text-muted);word-break:break-all;">${esc(r.path)}</div>
             </div>
         </div>
-
-        <div class="inspector-section">
-            <div class="section-eyebrow">
-                <span>ROM, Updates &amp; Launch</span>
-                <span class="mono" style="font-size:10px;">${escHtml(game.filename)}</span>
-            </div>
-            <button class="icon-btn primary" style="width:100%;" onclick="downloadGameAsset('${escHtml(game.id)}', 'game')">
-                ⬇ Download Game (Fastest Mirror)
-            </button>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-                <button class="icon-btn" onclick="downloadGameAsset('${escHtml(game.id)}', 'update')">🔄 Update Patch</button>
-                <button class="icon-btn" onclick="downloadGameAsset('${escHtml(game.id)}', 'dlc')">📦 Missing DLC</button>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-                <button class="icon-btn" onclick="launchGame('${escHtml(game.id)}')">🚀 Launch Game</button>
-                <button class="icon-btn" onclick="openGameFolder('${escHtml(game.id)}')">📂 Open Folder</button>
-            </div>
+        <button class="icon-btn primary" style="width:100%;" onclick="launchVaultRom()">🚀 Launch Game via Emulator</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <button class="icon-btn" onclick="openBoxshelfView()">📦 View in 3D Boxshelf</button>
+            <button class="icon-btn" onclick="apiPost('/api/library/open_folder',{path:state.selectedVaultRom.path})">📂 Open Folder</button>
         </div>
-
-        <div class="inspector-section">
-            <div class="section-eyebrow">
-                <span>Compatibility &amp; Auto-Config</span>
-                <button class="icon-btn sm" onclick="scrapeGameCompatibility('${escHtml(game.id)}')">🌐 Scrape Live</button>
-            </div>
-            ${emuNames.length ? `
-                <select class="glass-select" style="max-width:none;width:100%;" onchange="window._inspectorEmu=this.value; renderInspector(state.catalog.find(x=>x.id==='${escHtml(game.id)}'))">
-                    ${emuNames.map(e => `<option value="${escHtml(e)}" ${e === activeEmu ? "selected" : ""}>${escHtml(e)} — ${escHtml(compat[e].status || "Unknown")}</option>`).join("")}
-                </select>
-                <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.45;">
-                    <div><b>Status:</b> ${escHtml(activeProfile.status || "Unknown")}</div>
-                    <div><b>Source:</b> <span class="mono">${escHtml(activeProfile.source || "Local")}</span></div>
-                    <div><b>Target Config:</b> <span class="mono">${escHtml(activeProfile.config_rel_path || "N/A")}</span></div>
-                    <div style="margin-top:4px;">${escHtml(activeProfile.notes || "")}</div>
-                </div>
-                <pre class="mono" style="background:var(--bg-base);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:8px;font-size:10.5px;max-height:140px;overflow:auto;color:var(--text-secondary);">${escHtml(JSON.stringify(activeProfile.recommended_settings || {}, null, 2))}</pre>
-                <button class="icon-btn primary" style="width:100%;" onclick="previewApplyEmuConfig('${escHtml(game.id)}', '${escHtml(activeEmu)}')">
-                    ⚡ Preview &amp; Apply Settings to Emulator
-                </button>
-            ` : `
-                <div style="font-size:12px;color:var(--text-muted);padding:8px 0;">
-                    No compatibility profile yet. Click <b>🌐 Scrape Live</b> to query Xenia Canary DB, RPCS3 Official API, and EmuReady.
-                </div>
-            `}
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <button class="icon-btn" onclick="hashVaultRom('crc32')">🛡️ Verify CRC32</button>
+            <button class="icon-btn" onclick="hashVaultRom('md5')">🔐 Verify MD5</button>
         </div>
     `;
 }
 
-async function downloadGameAsset(gameId, assetType) {
-    const res = await apiPost("download_game", { game_id: gameId, asset_type: assetType });
-    if (res.redirect_scraper) {
-        switchView("scraper");
-        document.getElementById("scrape-url-input").value = res.url || "";
-        document.getElementById("scrape-query-input").value = res.query || "";
-        if (res.console) document.getElementById("scrape-console-select").value = res.console;
-        runMinervaScraper();
-        showToast("Mirror is a directory index — opened Minerva Scraper");
-    } else if (res.opened_browser) {
-        showToast("Opened Minerva ROM download page in browser");
-    } else if (res.ok) {
-        showToast(`Queued download: ${res.message || assetType}`);
-        refreshState();
-    } else {
-        showToast(res.error || "No downloadable mirrors configured");
-    }
+async function launchVaultRom() {
+    if (!state.selectedVaultRom) return;
+    const res = await apiPost("/api/library/launch", { sys_id: state.selectedVaultRom.sys_id, path: state.selectedVaultRom.path });
+    showToast(res.ok ? res.message : (res.error || "Launch failed"));
 }
 
-async function launchGame(gameId) {
-    const res = await apiPost("launch_game", { game_id: gameId });
-    if (res.ok) showToast(res.message || "Launched!");
-    else showToast(res.error || "Could not launch game");
+async function hashVaultRom(algo) {
+    if (!state.selectedVaultRom) return;
+    showToast(`Computing ${algo.toUpperCase()}...`);
+    const res = await apiPost("/api/library/hash", { path: state.selectedVaultRom.path, algo });
+    if (res.ok) showToast(`${algo.toUpperCase()}: ${res.hash}`, 6000);
+}
+
+async function rescanVault() {
+    const res = await apiPost("/api/library/rescan", {});
+    await loadState(false);
+    showToast(`Indexed ${res.total_roms || 0} ROM(s)`);
 }
 
 async function launchRetroBat() {
-    const res = await apiPost("launch_retrobat", {});
-    if (res.ok) showToast("Launching RetroBat...");
-    else showToast(res.error || "RetroBat executable not found");
-}
-
-async function openGameFolder(gameId) {
-    await apiPost("open_game_folder", { game_id: gameId });
-}
-
-async function scrapeGameCompatibility(gameId) {
-    showToast("Scraping live compatibility databases...");
-    const res = await apiPost("scrape_compatibility", { game_id: gameId });
-    if (res.ok) {
-        showToast(`Updated ${res.count || 0} compatibility profile(s)`);
-        await refreshState();
-    } else {
-        showToast(res.error || "No live compatibility match found");
-    }
-}
-
-async function previewApplyEmuConfig(gameId, emuName) {
-    const res = await apiPost("preview_emu_config", { game_id: gameId, emulator: emuName });
-    if (!res.ok) {
-        showToast(res.error || "Preview failed");
-        return;
-    }
-    state.pendingConfigInject = { game_id: gameId, emulator: emuName };
-    document.getElementById("cp-target-path").textContent = `${res.target_path} (${res.format.toUpperCase()} • ${res.exists ? "Will merge into existing file" : "Will create new file"})`;
-    document.getElementById("cp-preview-text").textContent = res.preview || "";
-    document.getElementById("modal-config-preview").classList.add("open");
-}
-
-function closeConfigPreview() {
-    document.getElementById("modal-config-preview").classList.remove("open");
-    state.pendingConfigInject = null;
-}
-
-async function confirmApplyEmuConfig() {
-    if (!state.pendingConfigInject) return;
-    const res = await apiPost("apply_emu_config", state.pendingConfigInject);
-    closeConfigPreview();
-    if (res.ok) showToast(`Settings injected into ${res.target_path}`);
-    else showToast(res.error || "Config injection failed");
+    const res = await apiPost("/api/retrobat/launch", {});
+    if (!res.ok) showToast(res.error || "RetroBat not found");
 }
 
 /* ==========================================================================
-   ADD / EDIT / DELETE CATALOG GAME
+   7. FOLDER ORGANIZER (DUAL MODE)
    ========================================================================== */
-function openGameModal(gameId) {
-    const g = gameId ? state.catalog.find(x => x.id === gameId) : null;
-    document.getElementById("modal-game-title").textContent = g ? "Edit Catalog Game" : "Add Catalog Game";
-    document.getElementById("mg-orig-id").value = g ? g.id : "";
-    document.getElementById("mg-title").value = g ? g.title : "";
-    document.getElementById("mg-id").value = g ? g.id : `ARG-${Date.now().toString().slice(-5)}`;
-    document.getElementById("mg-console").value = g ? g.console : Object.keys(state.systems)[0] || "Xbox 360";
-    document.getElementById("mg-filename").value = g ? g.filename : "";
-    document.getElementById("mg-version").value = g ? (g.latest_version || "1.0") : "1.0";
-    document.getElementById("mg-cover").value = g ? (g.cover_url || "") : "";
-    document.getElementById("mg-mirrors").value = g ? (g.mirrors || []).join("\n") : "";
-    document.getElementById("modal-game").classList.add("open");
-}
+function renderOrganizerView() {
+    const c = state.config || {};
+    document.getElementById("org-rb-root").value = c.retrobat_root || "";
+    document.getElementById("org-mode").value = c.organization_mode || "link_only";
+    document.getElementById("org-auto-extract").checked = c.auto_extract_zip !== false;
+    document.getElementById("org-delete-zip").checked = Boolean(c.delete_zip_after_extract);
 
-function closeGameModal() {
-    document.getElementById("modal-game").classList.remove("open");
-}
+    const exBox = document.getElementById("extra-roots-list");
+    exBox.innerHTML = state.extraRoots.length
+        ? state.extraRoots.map((p, i) => `
+            <div class="list-row" style="padding:5px 10px;">
+                <span class="mono" style="font-size:11px;">${esc(p)}</span>
+                <button class="icon-btn sm danger" onclick="state.extraRoots.splice(${i},1);renderOrganizerView()">✕</button>
+            </div>`).join("")
+        : `<div style="font-size:11.5px;color:var(--text-muted);">No extra ROM roots linked beyond RetroBat.</div>`;
 
-async function saveGameModal() {
-    const payload = {
-        orig_id: document.getElementById("mg-orig-id").value.trim(),
-        title: document.getElementById("mg-title").value.trim(),
-        id: document.getElementById("mg-id").value.trim(),
-        console: document.getElementById("mg-console").value,
-        filename: document.getElementById("mg-filename").value.trim(),
-        latest_version: document.getElementById("mg-version").value.trim() || "1.0",
-        cover_url: document.getElementById("mg-cover").value.trim(),
-        mirrors: document.getElementById("mg-mirrors").value.split("\n").map(s => s.trim()).filter(Boolean)
-    };
-    if (!payload.title || !payload.filename) {
-        showToast("Title and ROM filename are required");
-        return;
-    }
-    const res = await apiPost("save_game", payload);
-    if (res.ok) {
-        closeGameModal();
-        state.selectedGameId = res.id;
-        showToast(`Saved "${payload.title}"`);
-        await refreshState();
-    } else {
-        showToast(res.error || "Save failed");
-    }
-}
-
-async function deleteCatalogGame(gameId) {
-    if (!confirm("Remove this entry from argon_sources.json catalog? (Local ROM files on disk are NOT deleted.)")) return;
-    const res = await apiPost("delete_game", { game_id: gameId });
-    if (res.ok) {
-        if (state.selectedGameId === gameId) state.selectedGameId = null;
-        showToast("Removed from catalog");
-        await refreshState();
-    }
-}
-
-/* ==========================================================================
-   TAB 2: INSTALLED AUDIT
-   ========================================================================== */
-function renderInstalledAudit() {
-    const box = document.getElementById("installed-audit-container");
-    const systemsWithRoms = Object.entries(state.installed).filter(([, v]) => v.roms && v.roms.length > 0);
-    if (!systemsWithRoms.length) {
-        box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-muted);padding:36px;">
-            No local ROM files found in configured RetroBat folders.<br/>Check <b>Paths &amp; Emulators</b> or click <b>🔄 Rescan</b>.
-        </div>`;
-        return;
-    }
-
-    box.innerHTML = systemsWithRoms.map(([sfolder, info]) => `
-        <div class="glass-card" style="margin-bottom:14px;">
-            <div class="section-eyebrow" style="margin-bottom:10px;">
-                <span>🕹️ ${escHtml(info.console)} (/${escHtml(sfolder)}) — ${info.roms.length} ROMs</span>
-                <span class="mono" style="font-size:10px;">${escHtml(info.rom_dir)}</span>
-            </div>
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>ROM File</th>
-                        <th>Size</th>
-                        <th>Catalog / Patch Status</th>
-                        <th style="text-align:right;">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${info.roms.map(r => {
-                        const match = state.catalog.find(c => (c.filename || "").toLowerCase() === r.name.toLowerCase());
-                        let badge = match ? "Cataloged" : "Unlinked Local ROM";
-                        if (match) {
-                            const st = getGameInstallStatus(match);
-                            if (!st.hasUpdate) badge = `Update v${match.update.version} Ready`;
-                            else if (st.missingDlcs.length) badge = `${st.missingDlcs.length} Missing DLC`;
-                            else badge = "✓ Up to Date";
-                        }
-                        return `
-                            <tr>
-                                <td style="font-weight:600;">${escHtml(r.name)}</td>
-                                <td class="mono" style="color:var(--text-secondary);">${escHtml(r.size_label)}</td>
-                                <td><span class="pill ${badge.startsWith("✓") ? "solid" : ""}">${escHtml(badge)}</span></td>
-                                <td style="text-align:right;">
-                                    <button class="icon-btn sm" onclick="verifyCrc32('${escHtml(r.path.replace(/\\/g, "\\\\"))}')">🛡️ CRC32</button>
-                                </td>
-                            </tr>
-                        `;
-                    }).join("")}
-                </tbody>
-            </table>
+    const grid = document.getElementById("console-overrides-grid");
+    const customPaths = c.custom_console_paths || {};
+    const selEmus = c.selected_emulators || {};
+    grid.innerHTML = state.systems.map(s => `
+        <div class="list-row" style="display:grid;grid-template-columns:190px 150px 1fr auto;gap:8px;align-items:center;">
+            <span style="font-weight:600;">${esc(s.name)} <span class="mono" style="color:var(--text-muted);font-size:10px;">/${esc(s.id)}</span></span>
+            <select class="glass-select" data-emu-id="${esc(s.id)}">
+                ${s.candidates.map(e => `<option value="${esc(e)}" ${(selEmus[s.id] || s.emulator) === e ? "selected" : ""}>${esc(e)}</option>`).join("")}
+            </select>
+            <input type="text" class="glass-input mono" id="cpath-${esc(s.id)}" data-cpath-id="${esc(s.id)}" value="${esc(customPaths[s.id] || "")}" placeholder="${esc(c.retrobat_root || "C:\\RetroBat")}\\roms\\${esc(s.id)}" />
+            <button class="icon-btn sm" onclick="pickFolderInto('cpath-${esc(s.id)}')">Browse</button>
         </div>
     `).join("");
 }
 
-async function rescanLibrary() {
-    const res = await apiPost("rescan_library", {});
-    showToast(`Scanned RetroBat: ${res.total_roms || 0} ROM(s) indexed`);
-    await refreshState();
-}
-
-async function autoImportInstalled() {
-    showToast("Importing local ROMs & scraping live compatibility...");
-    const res = await apiPost("auto_import_installed", {});
-    if (res.ok) showToast(`Imported ${res.added || 0} new local ROM(s)`);
-    await refreshState();
-}
-
-async function verifyCrc32(filepath) {
-    showToast("Computing CRC32 checksum...");
-    const res = await apiPost("crc32", { path: filepath });
-    if (res.ok) {
-        showToast(`CRC32: ${res.crc32} (${res.size_mb} MB)`, 5500);
-    } else {
-        showToast(res.error || "Checksum failed");
+async function addExtraRomRoot() {
+    if (!window.neon || !window.neon.pickFolder) return showToast("Requires Electron desktop shell");
+    const res = await window.neon.pickFolder("");
+    if (res && res.ok && res.path) {
+        if (!state.extraRoots.includes(res.path)) state.extraRoots.push(res.path);
+        renderOrganizerView();
     }
+}
+
+async function savePathsAndSync() {
+    const custom_console_paths = {};
+    document.querySelectorAll("[data-cpath-id]").forEach(el => {
+        const v = el.value.trim();
+        if (v) custom_console_paths[el.dataset.cpathId] = v;
+    });
+    const selected_emulators = {};
+    document.querySelectorAll("[data-emu-id]").forEach(el => { selected_emulators[el.dataset.emuId] = el.value; });
+
+    await apiPost("/api/config/save", {
+        retrobat_root: document.getElementById("org-rb-root").value.trim(),
+        organization_mode: document.getElementById("org-mode").value,
+        auto_extract_zip: document.getElementById("org-auto-extract").checked,
+        delete_zip_after_extract: document.getElementById("org-delete-zip").checked,
+        extra_rom_roots: state.extraRoots,
+        custom_console_paths,
+        selected_emulators
+    });
+    await syncBoxshelfNow();
+    await loadState(false);
+    showToast("Saved folder roots & synced Boxshelf!");
+}
+
+async function previewOrganizePlan() {
+    const src = document.getElementById("wiz-src-dir").value.trim();
+    if (!src) return showToast("Pick a messy source folder first");
+    const res = await apiPost("/api/organize/preview", {
+        source_dirs: [src],
+        action: document.getElementById("wiz-action").value,
+        extract_zips: document.getElementById("wiz-extract").checked,
+        dedup_1g1r: document.getElementById("wiz-1g1r").checked
+    });
+    if (!res.ok) return showToast(res.error || "Preview failed");
+    state.activePlan = res.plan;
+    document.getElementById("organize-preview-card").style.display = "block";
+    document.getElementById("btn-exec-org").disabled = !(res.plan.summary.ready > 0);
+    document.getElementById("org-plan-summary").textContent =
+        `Dry-Run Preview: ${res.plan.summary.ready} Ready • ${res.plan.summary.duplicates} Duplicates • ${res.plan.summary.ambiguous} Ambiguous`;
+
+    document.getElementById("org-plan-tbody").innerHTML = res.plan.items.slice(0, 200).map((it, idx) => `
+        <tr>
+            <td><input type="checkbox" ${it.approved ? "checked" : ""} onchange="state.activePlan.items[${idx}].approved=this.checked" /></td>
+            <td style="font-weight:600;">${esc(it.filename)} <span class="mono" style="color:var(--text-muted);">(${esc(it.size_label)})</span></td>
+            <td class="mono">${esc(it.system_id)}</td>
+            <td><span class="pill ${it.approved ? "solid" : ""}">${esc(it.status)}</span></td>
+            <td class="mono" style="font-size:10.5px;color:var(--text-secondary);">${esc(it.dest || it.reason)}</td>
+        </tr>
+    `).join("");
+}
+
+async function executeOrganizePlan() {
+    if (!state.activePlan) return;
+    const res = await apiPost("/api/organize/execute", { plan_id: state.activePlan.plan_id, items: state.activePlan.items });
+    if (res.ok) {
+        showToast(`Organized ${res.executed} file(s)!`);
+        document.getElementById("organize-preview-card").style.display = "none";
+        await syncBoxshelfNow();
+        await loadState(false);
+    }
+}
+
+async function undoLastOrganize() {
+    const res = await apiPost("/api/organize/undo", {});
+    showToast(`Restored ${res.undone || 0} moved file(s)`);
+    await loadState(false);
 }
 
 /* ==========================================================================
-   TAB 3: MINERVA SCRAPER
+   8. EMULATORS, BRIDGES & API KEYS
    ========================================================================== */
-function onScrapeConsoleChanged(cName) {
-    const sys = state.systems[cName];
-    if (sys && sys.minerva_paths && sys.minerva_paths.length) {
-        document.getElementById("scrape-url-input").value = sys.minerva_paths[0];
-    }
-}
+const EMU_PRESETS = {
+    "RPCS3": { Video: { Renderer: "Vulkan", "Resolution Scale": 200, Framelimit: 60, "Write Color Buffers": true }, Core: { "PPU Decoder": "Recompiler (LLVM)", "SPU Decoder": "Recompiler (LLVM)" } },
+    "Xenia Canary": { GPU: { gpu: "d3d12", vsync: false, render_target_path_d3d12: "rov" }, CPU: { break_on_unimplemented_instructions: false } },
+    "Dolphin": { Core: { CPUThread: "True", GFXBackend: "Vulkan" }, Video_Settings: { InternalResolution: "3", ShaderCompilationMode: "2", WaitForShadersBeforeStarting: "True" } },
+    "PCSX2": { EmuCore: { Speedhacks: "true" }, GS: { Renderer: "14", upscale_multiplier: "3", vsync: "0" } },
+    "DuckStation": { GPU: { Renderer: "Vulkan", ResolutionScale: "4", TrueColor: "true" } },
+    "xemu": { display: { renderer: "OPENGL" }, general: { show_welcome: false } },
+    "Ryujinx": { graphics_backend: "Vulkan", res_scale: 2, enable_vsync: true },
+    "PPSSPP": { Graphics: { GraphicsBackend: "3 (VULKAN)", InternalResolution: "4" } },
+    "Azahar": { Renderer: { graphics_api: "2", resolution_factor: "3", use_vsync_new: "true" } }
+};
 
-async function runMinervaScraper(pushHistory = true) {
-    const url = document.getElementById("scrape-url-input").value.trim();
-    const query = document.getElementById("scrape-query-input").value.trim();
-    const consoleName = document.getElementById("scrape-console-select").value;
-    const includeAll = document.getElementById("scrape-include-all").checked;
-
-    if (pushHistory && url) {
-        if (!state.scrapeHistory.length || state.scrapeHistory[state.scrapeHistory.length - 1] !== url) {
-            state.scrapeHistory.push(url);
-        }
-    }
-    document.getElementById("btn-scraper-back").style.display = state.scrapeHistory.length > 1 ? "inline-flex" : "none";
-
-    const box = document.getElementById("scrape-results-container");
-    box.innerHTML = `<div style="text-align:center;padding:30px;color:var(--text-secondary);">
-        🕷️ Crawling Minerva Archive &amp; Repositories (${escHtml(consoleName)})...
-    </div>`;
-
-    const res = await apiPost("scrape_minerva", {
-        url,
-        query,
-        console: consoleName,
-        include_all: includeAll
-    });
-
-    state.scrapeResults = res.items || [];
-    if (!state.scrapeResults.length) {
-        box.innerHTML = `<div style="text-align:center;padding:30px;color:var(--text-muted);">
-            No matching items returned. Clear the filter to browse directory indexes or check <b>Live Logs</b> for HTTP details.
-        </div>`;
-        return;
-    }
-
-    box.innerHTML = `<div style="margin-bottom:10px;font-size:11.5px;color:var(--text-secondary);">
-        Showing ${state.scrapeResults.length} result(s)
-    </div>` + state.scrapeResults.slice(0, 200).map((it, idx) => `
+function renderEmulatorsView() {
+    const box = document.getElementById("emulators-detected-list");
+    box.innerHTML = Object.entries(state.emulators || {}).map(([name, info]) => `
         <div class="list-row">
-            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
-                <span class="pill ${it.category.includes("Game") ? "solid" : "hi"}" style="flex-shrink:0;">${escHtml(it.category)}</span>
-                <div style="min-width:0;">
-                    <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.title)}</div>
-                    <div class="mono" style="font-size:10px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.url)}</div>
-                </div>
-            </div>
-            <div style="display:flex;gap:6px;flex-shrink:0;">
-                ${it.category === "Directory / Index"
-                    ? `<button class="icon-btn sm" onclick="scraperOpenDir(${idx})">📂 Open Directory</button>`
-                    : `<button class="icon-btn sm" onclick="downloadScrapedItem(${idx})">⬇ Download</button>
-                       <button class="icon-btn sm primary" onclick="addScrapedItem(${idx})">➕ Catalog</button>`
-                }
-            </div>
-        </div>
-    `).join("");
-}
-
-function scraperOpenDir(idx) {
-    const it = state.scrapeResults[idx];
-    if (!it) return;
-    document.getElementById("scrape-url-input").value = it.url;
-    document.getElementById("scrape-include-all").checked = false;
-    runMinervaScraper(true);
-}
-
-function scraperGoBack() {
-    if (state.scrapeHistory.length <= 1) return;
-    state.scrapeHistory.pop();
-    const prev = state.scrapeHistory[state.scrapeHistory.length - 1];
-    document.getElementById("scrape-url-input").value = prev;
-    runMinervaScraper(false);
-}
-
-async function downloadScrapedItem(idx) {
-    const it = state.scrapeResults[idx];
-    const consoleName = document.getElementById("scrape-console-select").value;
-    if (!it) return;
-    const res = await apiPost("download_scraped", { item: it, console: consoleName });
-    if (res.opened_browser) showToast("Opened Minerva ROM page in browser");
-    else if (res.ok) {
-        showToast(`Queued download: ${it.filename}`);
-        refreshState();
-    } else showToast(res.error || "Download failed");
-}
-
-async function addScrapedItem(idx) {
-    const it = state.scrapeResults[idx];
-    const consoleName = document.getElementById("scrape-console-select").value;
-    if (!it) return;
-    const res = await apiPost("add_scraped_to_catalog", { item: it, console: consoleName });
-    if (res.ok) {
-        showToast(`Added "${res.title}" to Game Browser`);
-        await refreshState();
-    }
-}
-
-/* ==========================================================================
-   TAB 4: DOWNLOAD QUEUE
-   ========================================================================== */
-function renderDownloadsView() {
-    const box = document.getElementById("downloads-list-container");
-    if (!state.downloads.length) {
-        box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-muted);padding:36px;">
-            Download queue is empty. Start a download from the <b>Game Browser</b> or <b>Minerva Scraper</b>.
-        </div>`;
-        return;
-    }
-
-    box.innerHTML = state.downloads.slice().reverse().map(d => {
-        const pct = Math.round((d.progress || 0) * 100);
-        const active = ["queued", "probing", "downloading", "extracting"].includes(d.status);
-        return `
-            <div class="glass-card" style="margin-bottom:10px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
-                    <div style="min-width:0;">
-                        <div style="font-weight:700;">${escHtml(d.filename || d.title)}</div>
-                        <div class="mono" style="font-size:11px;color:var(--text-secondary);">
-                            ${escHtml(d.host || "Selecting mirror...")} • ${escHtml(d.status.toUpperCase())} ${d.speed_mbps ? `• ${d.speed_mbps.toFixed(2)} MB/s` : ""}
-                        </div>
-                    </div>
-                    <div style="display:flex;gap:6px;align-items:center;">
-                        <span class="pill solid">${pct}%</span>
-                        ${active ? `<button class="icon-btn sm danger" onclick="cancelDownload('${escHtml(d.id)}')">Cancel</button>` : ""}
-                    </div>
-                </div>
-                <div class="mini-progress-track" style="height:6px;">
-                    <div class="mini-progress-fill" style="width:${pct}%;"></div>
-                </div>
-                ${d.error ? `<div style="font-size:11px;color:#d4d4d4;margin-top:6px;">${escHtml(d.error)}</div>` : ""}
-            </div>
-        `;
-    }).join("");
-}
-
-async function cancelDownload(id) {
-    await apiPost("cancel_download", { id });
-    showToast("Cancelling download...");
-    refreshState();
-}
-
-async function clearFinishedDownloads() {
-    await apiPost("clear_downloads", {});
-    refreshState();
-}
-
-/* ==========================================================================
-   TAB 5: EDITABLE SOURCES
-   ========================================================================== */
-async function loadSourcesEditor() {
-    const data = await apiGet("/api/sources");
-    document.getElementById("txt-sources-json").value = JSON.stringify(data, null, 4);
-}
-
-function formatSourcesJson() {
-    const ta = document.getElementById("txt-sources-json");
-    try {
-        ta.value = JSON.stringify(JSON.parse(ta.value), null, 4);
-        showToast("Formatted JSON");
-    } catch (e) {
-        showToast(`JSON syntax error: ${e.message}`);
-    }
-}
-
-async function saveSourcesEditor() {
-    try {
-        const parsed = JSON.parse(document.getElementById("txt-sources-json").value);
-        const res = await apiPost("save_sources", parsed);
-        if (res.ok) {
-            showToast("Saved argon_sources.json!");
-            await refreshState();
-        } else showToast(res.error || "Failed to save sources");
-    } catch (e) {
-        showToast(`Invalid JSON: ${e.message}`);
-    }
-}
-
-async function resetDefaultSources() {
-    if (!confirm("Reset argon_sources.json to default Minerva Archive & compatibility sources?")) return;
-    const res = await apiPost("reset_sources", {});
-    if (res.ok) {
-        await loadSourcesEditor();
-        await refreshState();
-        showToast("Reset to default sources");
-    }
-}
-
-/* ==========================================================================
-   TAB 6: PATHS, EMULATORS & PLAYNITE
-   ========================================================================== */
-let _pathsInitialized = false;
-function renderPathsFormValues(force = false) {
-    if (_pathsInitialized && !force) return;
-    _pathsInitialized = true;
-    document.getElementById("cfg-retrobat-root").value = state.config.retrobat_root || "";
-    document.getElementById("cfg-playnite-root").value = state.config.playnite_root || "";
-    document.getElementById("cfg-auto-extract").checked = Boolean(state.config.auto_extract_zip);
-    document.getElementById("cfg-delete-zip").checked = Boolean(state.config.delete_zip_after_extract);
-}
-
-function renderPathsView() {
-    renderPathsFormValues(false);
-
-    const emuBox = document.getElementById("detected-emulators-list");
-    const emus = Object.entries(state.emulators || {});
-    emuBox.innerHTML = emus.map(([name, info]) => `
-        <div class="list-row" style="padding:6px 10px;">
             <div>
-                <div style="font-weight:600;font-size:12px;">${escHtml(name)}</div>
-                <div class="mono" style="font-size:10px;color:var(--text-muted);">${escHtml(info.exe_path || info.dir || "Not found")}</div>
+                <div style="font-weight:600;">${esc(name)}</div>
+                <div class="mono" style="font-size:10.5px;color:var(--text-muted);">${esc(info.exe_path || info.dir || "Not detected")}</div>
             </div>
-            <span class="pill ${info.installed ? "solid" : ""}">${info.installed ? "Installed" : "Missing"}</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+                ${info.installed && EMU_PRESETS[name] ? `<button class="icon-btn sm" onclick="previewEmuPreset('${esc(name)}')">⚡ Config</button>` : ""}
+                <span class="pill ${info.installed ? "solid" : ""}">${info.installed ? "Installed" : "Missing"}</span>
+            </div>
         </div>
     `).join("");
 
-    const grid = document.getElementById("console-paths-grid");
-    const customPaths = state.config.custom_console_paths || {};
-    const selEmus = state.config.selected_emulators || {};
-    const rbRoot = state.config.retrobat_root || "C:\\RetroBat";
-
-    grid.innerHTML = Object.entries(state.systems).map(([cname, meta]) => {
-        const sf = meta.folder;
-        const candidates = meta.emulator_candidates || [meta.emulator];
-        const chosenEmu = selEmus[sf] || meta.emulator;
-        return `
-            <div class="list-row" style="display:grid;grid-template-columns:230px 160px 1fr auto;gap:10px;align-items:center;">
-                <div style="font-weight:600;">${escHtml(cname)} <span class="mono" style="color:var(--text-muted);font-size:11px;">(/${escHtml(sf)})</span></div>
-                <select class="glass-select" data-emu-folder="${escHtml(sf)}" style="max-width:none;">
-                    ${candidates.map(e => `<option value="${escHtml(e)}" ${e === chosenEmu ? "selected" : ""}>${escHtml(e)}</option>`).join("")}
-                </select>
-                <input type="text" class="glass-input mono" id="cpath-${escHtml(sf)}" data-path-folder="${escHtml(sf)}"
-                    value="${escHtml(customPaths[sf] || "")}"
-                    placeholder="${escHtml(rbRoot)}\\roms\\${escHtml(sf)}" />
-                <button class="icon-btn sm" onclick="pickFolderInto('cpath-${escHtml(sf)}')">Browse</button>
-            </div>
-        `;
-    }).join("");
+    document.getElementById("cfg-playnite-root").value = state.config.playnite_root || "";
+    const s = state.rgg.settings || {};
+    document.getElementById("key-ia-access").value = s.access || "";
+    document.getElementById("key-ia-secret").value = s.secret || "";
+    document.getElementById("key-gh-token").value = s.gh_token || "";
 }
 
-async function pickFolderInto(inputId) {
-    const res = await apiPost("pick_folder", { initial: document.getElementById(inputId).value });
-    if (res.ok && res.path) {
-        document.getElementById(inputId).value = res.path;
-    }
-}
-
-async function savePathsConfig() {
-    const customPaths = {};
-    document.querySelectorAll("[data-path-folder]").forEach(el => {
-        const val = el.value.trim();
-        if (val) customPaths[el.dataset.pathFolder] = val;
-    });
-    const selectedEmus = {};
-    document.querySelectorAll("[data-emu-folder]").forEach(el => {
-        selectedEmus[el.dataset.emuFolder] = el.value;
-    });
-
+async function previewEmuPreset(name) {
+    const info = (state.emulators || {})[name];
+    const settings = EMU_PRESETS[name];
+    if (!info || !settings) return;
     const payload = {
-        retrobat_root: document.getElementById("cfg-retrobat-root").value.trim(),
-        playnite_root: document.getElementById("cfg-playnite-root").value.trim(),
-        auto_extract_zip: document.getElementById("cfg-auto-extract").checked,
-        delete_zip_after_extract: document.getElementById("cfg-delete-zip").checked,
-        custom_console_paths: customPaths,
-        selected_emulators: selectedEmus
+        config_format: info.config_format || "ini",
+        config_rel_path: info.config_rel_path || "",
+        recommended_settings: settings
     };
-    const res = await apiPost("save_paths", payload);
-    if (res.ok) {
-        showToast("Saved RetroBat paths & emulator preferences");
-        await refreshState(true);
-    } else showToast(res.error || "Save failed");
+    const res = await apiPost("/api/emu/preview", payload);
+    if (!res.ok) return showToast(res.error || "Preview failed");
+    state.pendingCfg = payload;
+    document.getElementById("cfg-prev-path").textContent = `${res.target_path} (${res.format.toUpperCase()} • ${res.exists ? "Will merge into existing" : "Will create new"})`;
+    document.getElementById("cfg-prev-text").textContent = res.preview || "";
+    document.getElementById("modal-cfg-preview").classList.add("open");
 }
 
-async function installPlaynitePlugin() {
-    const res = await apiPost("install_playnite_plugin", {
-        retrobat_root: document.getElementById("cfg-retrobat-root").value.trim(),
-        playnite_root: document.getElementById("cfg-playnite-root").value.trim()
+async function syncGamelists() {
+    const res = await apiPost("/api/retrobat/sync_gamelists", {});
+    showToast(`Updated ${res.added || 0} RetroBat gamelist.xml entry(ies)`);
+}
+
+async function installPlaynite() {
+    const res = await apiPost("/api/playnite/install", {
+        playnite_root: document.getElementById("cfg-playnite-root").value.trim(),
+        retrobat_root: state.config.retrobat_root
     });
-    if (res.ok) showToast(`Playnite bridge installed to ${res.path}`, 5000);
-    else showToast(res.error || "Plugin install failed");
+    showToast(res.ok ? `Playnite bridge installed: ${res.path}` : (res.error || "Failed"), 5000);
+}
+
+async function saveApiCredentials() {
+    await apiPost("/api/config/save", { playnite_root: document.getElementById("cfg-playnite-root").value.trim() });
+    await apiPost("/api/rgg/settings", {
+        access: document.getElementById("key-ia-access").value.trim(),
+        secret: document.getElementById("key-ia-secret").value.trim(),
+        gh_token: document.getElementById("key-gh-token").value.trim()
+    });
+    showToast("Saved Playnite path & API keys");
+}
+
+function closeCfgModal() { document.getElementById("modal-cfg-preview").classList.remove("open"); }
+async function confirmApplyCfg() {
+    if (!state.pendingCfg) return;
+    const res = await apiPost("/api/emu/apply", state.pendingCfg);
+    closeCfgModal();
+    showToast(res.ok ? `Applied config: ${res.target_path}` : "Config write failed");
 }
 
 /* ==========================================================================
-   TAB 8: LIVE LOGS
+   10. LIVE LOGS & COMMAND PALETTE
    ========================================================================== */
-function renderLogsView() {
-    const level = document.getElementById("log-level-filter").value;
-    const procs = Object.values(state.activeProcs || {});
-    document.getElementById("logs-proc-banner").textContent = procs.length
-        ? `Active Processes (${procs.length}): ${procs.join(" • ")}`
-        : "Active Processes: 0 (Idle)";
-
-    const filtered = state.logs.filter(e => level === "ALL" || e.level === level);
-    const out = document.getElementById("logs-output");
-    out.textContent = filtered.map(e => `[${e.time}] [${e.level.padEnd(8)}] ${e.message}`).join("\n");
-    out.scrollTop = out.scrollHeight;
+function renderLogs() {
+    const lvl = document.getElementById("log-level-filter").value;
+    const rows = state.logs.filter(l => lvl === "ALL" || l.level === lvl);
+    const pre = document.getElementById("logs-pre");
+    pre.textContent = rows.map(l => `[${l.time}] [${l.level.padEnd(8)}] ${l.message}`).join("\n");
+    pre.scrollTop = pre.scrollHeight;
 }
+function copyLogs() { navigator.clipboard.writeText(document.getElementById("logs-pre").textContent || ""); showToast("Logs copied"); }
+async function clearLogs() { await apiPost("/api/logs/clear"); state.logs = []; renderLogs(); }
 
-async function clearLogs() {
-    await apiPost("clear_logs", {});
-    await refreshState();
-}
-
-function copyAllLogs() {
-    navigator.clipboard.writeText(document.getElementById("logs-output").textContent || "");
-    showToast("Logs copied to clipboard");
-}
-
-function openLogFile() {
-    apiPost("open_log_file", {});
-}
-
-/* ==========================================================================
-   COMMAND PALETTE (Ctrl+K)
-   ========================================================================== */
-function openCommandPalette() {
+function openCmd() {
     document.getElementById("modal-cmd").classList.add("open");
     const inp = document.getElementById("cmd-input");
     inp.value = "";
-    state.cmdActiveIdx = 0;
-    renderCommandPalette();
+    state.cmdIdx = 0;
+    renderCmd();
     setTimeout(() => inp.focus(), 20);
 }
-
-function closeCommandPalette() {
-    document.getElementById("modal-cmd").classList.remove("open");
-}
-
-function buildCommandItems(q) {
-    const actions = [
-        { label: "🔄 Rescan RetroBat Library", hint: "Action", run: () => rescanLibrary() },
-        { label: "🚀 Launch RetroBat Frontend", hint: "Action", run: () => launchRetroBat() },
-        { label: "🕷️ Open Minerva Archive Scraper", hint: "View", run: () => switchView("scraper") },
-        { label: "📂 Open Installed RetroBat Audit", hint: "View", run: () => switchView("installed") },
-        { label: "⬇ Open Download Queue", hint: "View", run: () => switchView("downloads") },
-        { label: "⚙️ Open Paths & Emulators", hint: "View", run: () => switchView("paths") },
-        { label: "🎨 Open Theme Engine", hint: "View", run: () => switchView("settings") },
-        { label: "⚠️ Open Live Logs", hint: "View", run: () => switchView("logs") },
-        { label: "➕ Add New Game to Catalog", hint: "Action", run: () => openGameModal(null) }
-    ];
-    const gameItems = state.catalog.map(g => ({
-        label: `🎮 ${g.title}`,
-        hint: `${g.console} • ${g.id}`,
-        run: () => { switchView("library"); selectGame(g.id); }
-    }));
-    const all = [...gameItems, ...actions];
-    if (!q) return all.slice(0, 14);
-    const low = q.toLowerCase();
-    return all.filter(i => `${i.label} ${i.hint}`.toLowerCase().includes(low)).slice(0, 14);
-}
-
-function renderCommandPalette() {
-    const q = document.getElementById("cmd-input").value.trim();
-    const items = buildCommandItems(q);
+function closeCmd() { document.getElementById("modal-cmd").classList.remove("open"); }
+function renderCmd() {
+    const q = (document.getElementById("cmd-input").value || "").toLowerCase();
+    const items = [
+        { label: "📦 Switch to 3D Boxshelf", hint: "Ctrl+B", run: () => openBoxshelfView() },
+        { label: "⚡ 1. Setup & Sources (GoGet!)", hint: "View", run: () => switchView("setup") },
+        { label: "🕷️ 2. Group Generator", hint: "View", run: () => switchView("groups") },
+        { label: "🎯 3. Selection & 1G1R", hint: "View", run: () => switchView("selection") },
+        { label: "🧪 4. Compatibility Matrix (9 Emulators)", hint: "View", run: () => switchView("compat") },
+        { label: "⬇ 5. Download Queue", hint: "View", run: () => switchView("downloads") },
+        { label: "🎮 Installed Vault", hint: "View", run: () => switchView("vault") },
+        { label: "🗂️ Folder Organizer", hint: "View", run: () => switchView("organizer") },
+        { label: "⚙️ Emulators & API Keys", hint: "View", run: () => switchView("emulators") },
+        { label: "🎨 Theme Engine", hint: "View", run: () => switchView("theme") },
+        { label: "🔄 Rescan Vault & Sync Boxshelf", hint: "Action", run: () => rescanVault().then(syncBoxshelfNow) },
+        { label: "🚀 Launch RetroBat", hint: "Action", run: () => launchRetroBat() }
+    ].filter(i => !q || `${i.label} ${i.hint}`.toLowerCase().includes(q));
     window._cmdItems = items;
-    if (state.cmdActiveIdx >= items.length) state.cmdActiveIdx = 0;
-    const box = document.getElementById("cmd-results");
-    box.innerHTML = items.length ? items.map((it, i) => `
-        <div class="cmd-item ${i === state.cmdActiveIdx ? "active" : ""}" onclick="runCmdIdx(${i})">
-            <span>${escHtml(it.label)}</span>
-            <span class="pill">${escHtml(it.hint)}</span>
+    if (state.cmdIdx >= items.length) state.cmdIdx = 0;
+    document.getElementById("cmd-list").innerHTML = items.map((it, i) => `
+        <div class="cmd-item ${i === state.cmdIdx ? "active" : ""}" onclick="runCmd(${i})">
+            <span>${esc(it.label)}</span><span class="pill">${esc(it.hint)}</span>
         </div>
-    `).join("") : `<div style="color:var(--text-muted);padding:12px;text-align:center;">No matching commands or games</div>`;
+    `).join("");
+}
+function runCmd(i) { const it = (window._cmdItems || [])[i]; closeCmd(); if (it) it.run(); }
+function cmdKey(e) {
+    const len = (window._cmdItems || []).length;
+    if (e.key === "ArrowDown") { e.preventDefault(); state.cmdIdx = (state.cmdIdx + 1) % Math.max(1, len); renderCmd(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); state.cmdIdx = (state.cmdIdx - 1 + Math.max(1, len)) % Math.max(1, len); renderCmd(); }
+    else if (e.key === "Enter") { e.preventDefault(); runCmd(state.cmdIdx); }
+    else if (e.key === "Escape") closeCmd();
 }
 
-function runCmdIdx(i) {
-    const it = (window._cmdItems || [])[i];
-    closeCommandPalette();
-    if (it && it.run) it.run();
+document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmd(); }
+    else if (e.key === "Escape") { closeCmd(); closeCfgModal(); }
+});
+if (window.neon && window.neon.onOpenCommandPalette) {
+    window.neon.onOpenCommandPalette(() => openCmd());
 }
 
-function handleCmdKey(e) {
-    const items = window._cmdItems || [];
-    if (e.key === "ArrowDown") {
-        e.preventDefault();
-        state.cmdActiveIdx = (state.cmdActiveIdx + 1) % Math.max(1, items.length);
-        renderCommandPalette();
-    } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        state.cmdActiveIdx = (state.cmdActiveIdx - 1 + Math.max(1, items.length)) % Math.max(1, items.length);
-        renderCommandPalette();
-    } else if (e.key === "Enter") {
-        e.preventDefault();
-        runCmdIdx(state.cmdActiveIdx);
-    }
-}
-
-/* ==========================================================================
-   BOOT
-   ========================================================================== */
 document.addEventListener("DOMContentLoaded", () => {
-    setupFramelessWindowControls();
-    refreshState(true);
-    setInterval(() => refreshState(false), 1500);
+    loadState(true);
+    connectSSE();
+    setInterval(() => loadState(false), 5000);
 });

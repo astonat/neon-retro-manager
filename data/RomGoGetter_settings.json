@@ -1,0 +1,23 @@
+{
+  "geometry": "1000x1000+200+200",
+  "access": "",
+  "secret": "",
+  "dest_dir": "",
+  "local_source": "",
+  "parallel": 4,
+  "retries": 3,
+  "stuck": 60,
+  "aria2_split": 5,
+  "aria2_speed": "0",
+  "mode": "IGDB Top",
+  "verify_mode": "Size",
+  "urls": "",
+  "url_group": "",
+  "ra_top_n": 15,
+  "ra_system": "",
+  "igdb_platform_id": 7,
+  "igdb_platform_name": "",
+  "igdb_top_n": 100,
+  "dat_group": "",
+  "dat_group_urls": ""
+}

@@ -1,0 +1,542 @@
+# Neon Retro Manager — Sidecar HTTP + SSE Server
+import argparse
+import copy
+import datetime
+import json
+import os
+import queue
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import zipfile
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+import psutil
+
+# Ensure project root is on sys.path
+if os.environ.get("NEON_APP_ROOT"):
+    BASE_DIR = os.environ["NEON_APP_ROOT"]
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)
+elif getattr(sys, "frozen", False):
+    BASE_DIR = os.path.dirname(sys.executable)
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", BASE_DIR)
+else:
+    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    BUNDLE_DIR = BASE_DIR
+
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from engine.rgg_controller import RggSession
+from engine.library_manager import (
+    SYSTEM_CATALOG,
+    FolderOrganizer,
+    collect_owned_titles,
+    compute_crc32,
+    compute_md5,
+    scan_multi_root_library,
+)
+from engine.emu_config import (
+    EMULATOR_PROFILES,
+    apply_emulator_settings,
+    build_boxshelf_sync_map,
+    detect_installed_emulators,
+    export_playnite_extension,
+    get_cover_bytes,
+    launch_rom,
+    render_emulator_config_output,
+    sync_retrobat_gamelists,
+)
+
+DATA_DIR = os.path.join(BASE_DIR, "data")
+NEON_CONFIG_FILE = os.path.join(DATA_DIR, "neon_config.json")
+ORGANIZER_HISTORY_FILE = os.path.join(DATA_DIR, "organizer_history.json")
+LOG_FILE = os.path.join(DATA_DIR, "neon_retro.log")
+CACHE_DIR = os.path.join(BASE_DIR, "cover_cache")
+WEB_DIR = os.path.join(BASE_DIR, "web") if os.path.isdir(os.path.join(BASE_DIR, "web")) else os.path.join(BUNDLE_DIR, "web")
+ASSETS_DIR = os.path.join(BASE_DIR, "assets") if os.path.isdir(os.path.join(BASE_DIR, "assets")) else os.path.join(BUNDLE_DIR, "assets")
+
+os.makedirs(DATA_DIR, exist_ok=True)
+os.makedirs(CACHE_DIR, exist_ok=True)
+
+DEFAULT_NEON_CONFIG = {
+    "retrobat_root": r"C:\RetroBat",
+    "playnite_root": os.path.expandvars(r"%APPDATA%\Playnite"),
+    "extra_rom_roots": [],
+    "custom_console_paths": {},
+    "organization_mode": "link_only",
+    "auto_extract_zip": True,
+    "delete_zip_after_extract": False,
+    "auto_sync_boxshelf": True,
+    "minimize_to_tray": False,
+    "theme_preset": "leakbot",
+    "neon_accent": "mono",
+    "theme_density": "balanced",
+    "theme_radius": "6",
+    "grid_zoom": 230,
+    "selected_emulators": {s["id"]: s["emulator"] for s in SYSTEM_CATALOG},
+}
+
+
+class NeonLogger:
+    def __init__(self, log_path: str, emit_cb):
+        self.log_path = log_path
+        self.emit_cb = emit_cb
+        self.history = []
+        self.active_processes = {}
+        self.error_count = 0
+        self.lock = threading.Lock()
+
+    def log(self, level: str, msg: str):
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        lvl = level.upper()
+        entry = {"time": ts, "level": lvl, "message": str(msg)}
+        line = f"[{ts}] [{lvl:<8}] {entry['message']}"
+        with self.lock:
+            if lvl == "ERROR":
+                self.error_count += 1
+            self.history.append(entry)
+            if len(self.history) > 500:
+                self.history = self.history[-500:]
+            try:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except Exception:
+                pass
+        self.emit_cb("log", entry)
+
+
+class EventBus:
+    def __init__(self):
+        self.clients = []
+        self.lock = threading.Lock()
+
+    def subscribe(self) -> queue.Queue:
+        q = queue.Queue(maxsize=200)
+        with self.lock:
+            self.clients.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue):
+        with self.lock:
+            if q in self.clients:
+                self.clients.remove(q)
+
+    def emit(self, event: str, data: dict):
+        payload = f"event: {event}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+        with self.lock:
+            dead = []
+            for q in self.clients:
+                try:
+                    q.put_nowait(payload)
+                except queue.Full:
+                    dead.append(q)
+            for d in dead:
+                self.clients.remove(d)
+
+
+event_bus = EventBus()
+logger = NeonLogger(LOG_FILE, event_bus.emit)
+CONFIG_LOCK = threading.RLock()
+
+
+def load_neon_config() -> dict:
+    merged = copy.deepcopy(DEFAULT_NEON_CONFIG)
+    if os.path.exists(NEON_CONFIG_FILE):
+        try:
+            with open(NEON_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for k, v in data.items():
+                if isinstance(v, dict) and isinstance(merged.get(k), dict):
+                    merged[k].update(v)
+                else:
+                    merged[k] = v
+            return merged
+        except Exception:
+            pass
+    else:
+        legacy_cfg = os.path.join(BASE_DIR, "_legacy_argon", "argon_retro_config.json")
+        if os.path.exists(legacy_cfg):
+            try:
+                with open(legacy_cfg, "r", encoding="utf-8") as f:
+                    old = json.load(f)
+                for k in ("retrobat_root", "playnite_root", "custom_console_paths", "selected_emulators", "auto_extract_zip", "delete_zip_after_extract", "theme_preset", "theme_density", "theme_radius", "grid_zoom"):
+                    if k in old:
+                        if isinstance(old[k], dict) and isinstance(merged.get(k), dict):
+                            merged[k].update(old[k])
+                        else:
+                            merged[k] = old[k]
+            except Exception:
+                pass
+    save_neon_config(merged)
+    return merged
+
+
+def save_neon_config(cfg: dict):
+    with CONFIG_LOCK:
+        with open(NEON_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=4)
+
+
+neon_config = load_neon_config()
+library_cache = scan_multi_root_library(neon_config)
+organizer = FolderOrganizer(ORGANIZER_HISTORY_FILE)
+
+
+def _post_download_hook(dest_path: str):
+    global library_cache
+    if dest_path.lower().endswith(".zip") and neon_config.get("auto_extract_zip", True) and zipfile.is_zipfile(dest_path):
+        dest_dir = os.path.dirname(dest_path)
+        abs_dest = os.path.abspath(dest_dir)
+        with zipfile.ZipFile(dest_path, "r") as zf:
+            for mem in zf.infolist():
+                tp = os.path.abspath(os.path.join(abs_dest, mem.filename))
+                if not tp.startswith(abs_dest + os.sep) and tp != abs_dest:
+                    raise ValueError(f"Blocked unsafe ZIP path: {mem.filename}")
+            zf.extractall(abs_dest)
+        if neon_config.get("delete_zip_after_extract", False):
+            try:
+                os.remove(dest_path)
+            except Exception:
+                pass
+    library_cache = scan_multi_root_library(neon_config)
+    sync_retrobat_gamelists(library_cache)
+    event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})
+
+
+def _rgg_emit(event: str, data: dict):
+    if event == "rgg_log":
+        logger.log(data.get("level", "INFO"), data.get("message", ""))
+    event_bus.emit(event, data)
+
+
+rgg_session = RggSession(
+    emit_cb=_rgg_emit,
+    on_file_completed=_post_download_hook,
+    owned_lookup_cb=lambda: collect_owned_titles(library_cache),
+)
+
+
+def build_full_state() -> dict:
+    rb_root = neon_config.get("retrobat_root", r"C:\RetroBat")
+    emulators = detect_installed_emulators(rb_root)
+    try:
+        cpu = round(psutil.cpu_percent(interval=None))
+        ram = round(psutil.virtual_memory().percent)
+    except Exception:
+        cpu, ram = 0, 0
+    with logger.lock:
+        logs_copy = list(logger.history[-250:])
+        err_cnt = logger.error_count
+    return {
+        "config": copy.deepcopy(neon_config),
+        "systems": SYSTEM_CATALOG,
+        "library": library_cache,
+        "emulators": emulators,
+        "emulator_profiles": list(EMULATOR_PROFILES.keys()),
+        "rgg": rgg_session.get_state_snapshot(),
+        "logs": logs_copy,
+        "telemetry": {
+            "cpu": cpu,
+            "ram": ram,
+            "total_roms": library_cache.get("total_roms", 0),
+            "retrobat_ok": os.path.isdir(rb_root),
+            "error_count": err_cnt,
+            "emulators_installed": sum(1 for v in emulators.values() if v.get("installed")),
+        },
+    }
+
+
+HTTP_SERVER = None
+
+
+class NeonAPIHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=WEB_DIR, **kwargs)
+
+    def log_message(self, format, *args):
+        pass
+
+    def _send_json(self, data, status=200):
+        raw = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_bytes(self, raw: bytes, ctype: str, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "max-age=3600")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/":
+            self.path = "/index.html"
+            return super().do_GET()
+        if parsed.path.startswith("/assets/"):
+            rel = parsed.path[len("/assets/"):].lstrip("/\\")
+            fp = os.path.abspath(os.path.join(ASSETS_DIR, rel))
+            if fp.startswith(os.path.abspath(ASSETS_DIR)) and os.path.isfile(fp):
+                ext = os.path.splitext(fp)[1].lower()
+                ct = {".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg"}.get(ext, "application/octet-stream")
+                with open(fp, "rb") as f:
+                    return self._send_bytes(f.read(), ct)
+            return self._send_json({}, status=404)
+        if parsed.path == "/api/events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            q = event_bus.subscribe()
+            try:
+                self.wfile.write(b"event: connected\ndata: {}\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        chunk = q.get(timeout=15)
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+            except Exception:
+                pass
+            finally:
+                event_bus.unsubscribe(q)
+            return
+        if parsed.path == "/api/state":
+            return self._send_json(build_full_state())
+        if parsed.path == "/api/rgg/state":
+            return self._send_json(rgg_session.get_state_snapshot())
+        if parsed.path == "/api/boxshelf/sync_map":
+            return self._send_json(build_boxshelf_sync_map(neon_config))
+        if parsed.path == "/api/cover":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw = get_cover_bytes(
+                CACHE_DIR,
+                qs.get("title", [""])[0],
+                qs.get("sys_id", [""])[0],
+                qs.get("url", [""])[0],
+            )
+            return self._send_bytes(raw, "image/png")
+        return super().do_GET()
+
+    def do_POST(self):
+        global neon_config, library_cache
+        parsed = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+        path = parsed.path
+
+        try:
+            # ── Appearance & General Config ──────────────────────────────────
+            if path == "/api/config/save":
+                for k, v in body.items():
+                    if k in neon_config:
+                        neon_config[k] = v
+                save_neon_config(neon_config)
+                if any(k in body for k in ("retrobat_root", "extra_rom_roots", "custom_console_paths", "selected_emulators")):
+                    library_cache = scan_multi_root_library(neon_config)
+                    event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})
+                return self._send_json({"ok": True, "config": neon_config})
+
+            # ── RomGoGetter Endpoints ────────────────────────────────────────
+            if path == "/api/rgg/settings":
+                rgg_session.update_settings(body)
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/group/save":
+                rgg_session.save_group(body.get("name", ""), body.get("urls", []))
+                return self._send_json({"ok": True, "groups": rgg_session.groups})
+            if path == "/api/rgg/group/delete":
+                rgg_session.delete_group(body.get("name", ""))
+                return self._send_json({"ok": True, "groups": rgg_session.groups})
+            if path == "/api/rgg/dat_group/save":
+                rgg_session.save_dat_group(body.get("name", ""), body.get("urls", []))
+                return self._send_json({"ok": True, "dat_groups": rgg_session.dat_groups})
+            if path == "/api/rgg/dat_group/delete":
+                rgg_session.delete_dat_group(body.get("name", ""))
+                return self._send_json({"ok": True, "dat_groups": rgg_session.dat_groups})
+            if path == "/api/rgg/gg/scan":
+                rgg_session.start_group_scan(body.get("provider", "LoLRoms"), body.get("root_url", ""))
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/gg/cancel":
+                rgg_session.cancel_group_scan()
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/gg/save_selected":
+                items = body.get("items") or []
+                saved = 0
+                for it in items:
+                    if it.get("selected") and it.get("name") and it.get("url"):
+                        rgg_session.save_group(it["name"], [it["url"]])
+                        saved += 1
+                return self._send_json({"ok": True, "saved": saved, "groups": rgg_session.groups})
+            if path == "/api/rgg/health":
+                return self._send_json({"ok": True, "results": rgg_session.health_check(body.get("urls", []))})
+            if path == "/api/rgg/analyze":
+                rgg_session.start_analysis(body)
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/reset":
+                rgg_session.soft_reset()
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/select":
+                rgg_session.apply_selection(body.get("mode"), body.get("region"), body.get("language"))
+                return self._send_json({"ok": True, "state": rgg_session.get_state_snapshot()})
+            if path == "/api/rgg/toggle_rows":
+                rgg_session.toggle_rows(body.get("keys", []), bool(body.get("selected", True)))
+                return self._send_json({"ok": True, "summary": rgg_session.summary})
+            if path == "/api/rgg/dat/apply":
+                res = rgg_session.apply_dat_xml(body.get("path", ""))
+                return self._send_json({"ok": True, **res})
+            if path == "/api/rgg/dat/export":
+                xml_str = rgg_session.export_dat_xml(body.get("scope", "selected"))
+                out_path = body.get("path", "")
+                if out_path:
+                    with open(out_path, "w", encoding="utf-8") as f:
+                        f.write(xml_str)
+                return self._send_json({"ok": True, "xml": xml_str})
+            if path == "/api/rgg/top_n":
+                res = rgg_session.fetch_top_n(
+                    body.get("source", "IGDB"),
+                    body.get("platform", ""),
+                    int(body.get("top_n", 50)),
+                    float(body.get("max_size_gb", 0)),
+                )
+                return self._send_json({"ok": True, **res})
+            if path == "/api/rgg/compat/fetch":
+                rgg_session.start_compat_fetch(body.get("emulator", ""))
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/compat/threshold":
+                rgg_session.apply_compat_threshold(int(body.get("max_rank", 1)))
+                return self._send_json({"ok": True, "summary": rgg_session.summary})
+            if path == "/api/rgg/download/start":
+                rgg_session.start_download(body.get("dest_dir"))
+                return self._send_json({"ok": True})
+            if path == "/api/rgg/download/pause":
+                rgg_session.toggle_pause()
+                return self._send_json({"ok": True, "paused": rgg_session.dl_paused})
+            if path == "/api/rgg/download/stop":
+                rgg_session.stop_download()
+                return self._send_json({"ok": True})
+
+            # ── Library, Organizer & Emulators ───────────────────────────────
+            if path == "/api/library/rescan":
+                library_cache = scan_multi_root_library(neon_config)
+                event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})
+                return self._send_json({"ok": True, "total_roms": library_cache["total_roms"]})
+            if path == "/api/library/hash":
+                fp = body.get("path", "")
+                algo = body.get("algo", "crc32")
+                if not os.path.isfile(fp):
+                    return self._send_json({"ok": False, "error": "File not found"}, status=404)
+                val = compute_md5(fp) if algo == "md5" else compute_crc32(fp)
+                return self._send_json({"ok": True, "algo": algo, "hash": val})
+            if path == "/api/library/launch":
+                msg = launch_rom(neon_config, body.get("sys_id", ""), body.get("path", ""))
+                return self._send_json({"ok": True, "message": msg})
+            if path == "/api/library/open_folder":
+                fp = body.get("path", "")
+                target = os.path.dirname(fp) if os.path.isfile(fp) else fp
+                if target and os.path.exists(target) and sys.platform == "win32":
+                    os.startfile(target)
+                return self._send_json({"ok": True})
+            if path == "/api/retrobat/launch":
+                rb_root = neon_config.get("retrobat_root", r"C:\RetroBat")
+                rb_exe = os.path.join(rb_root, "retrobat.exe")
+                if os.path.isfile(rb_exe):
+                    subprocess.Popen([rb_exe], cwd=rb_root, creationflags=0)
+                    return self._send_json({"ok": True})
+                return self._send_json({"ok": False, "error": f"retrobat.exe not found in {rb_root}"})
+            if path == "/api/retrobat/sync_gamelists":
+                cnt = sync_retrobat_gamelists(library_cache)
+                return self._send_json({"ok": True, "added": cnt})
+            if path == "/api/playnite/install":
+                ext_dir = export_playnite_extension(
+                    body.get("playnite_root") or neon_config.get("playnite_root", ""),
+                    body.get("retrobat_root") or neon_config.get("retrobat_root", r"C:\RetroBat"),
+                )
+                return self._send_json({"ok": True, "path": ext_dir})
+            if path == "/api/emu/preview":
+                prof = {
+                    "config_format": body.get("config_format", "ini"),
+                    "config_rel_path": body.get("config_rel_path", ""),
+                    "recommended_settings": body.get("recommended_settings", {}),
+                }
+                t, fmt, ex, prev = render_emulator_config_output(neon_config.get("retrobat_root", r"C:\RetroBat"), prof)
+                return self._send_json({"ok": True, "target_path": t, "format": fmt, "exists": ex, "preview": prev})
+            if path == "/api/emu/apply":
+                prof = {
+                    "config_format": body.get("config_format", "ini"),
+                    "config_rel_path": body.get("config_rel_path", ""),
+                    "recommended_settings": body.get("recommended_settings", {}),
+                }
+                written = apply_emulator_settings(neon_config.get("retrobat_root", r"C:\RetroBat"), prof)
+                return self._send_json({"ok": True, "target_path": written})
+            if path == "/api/organize/preview":
+                plan = organizer.preview_plan(
+                    body.get("source_dirs", []),
+                    body.get("target_root") or os.path.join(neon_config.get("retrobat_root", r"C:\RetroBat"), "roms"),
+                    body.get("action", "move"),
+                    bool(body.get("extract_zips", True)),
+                    bool(body.get("dedup_1g1r", False)),
+                    neon_config,
+                )
+                return self._send_json({"ok": True, "plan": plan})
+            if path == "/api/organize/execute":
+                res = organizer.execute_plan(body.get("plan_id", ""), body.get("items"))
+                library_cache = scan_multi_root_library(neon_config)
+                sync_retrobat_gamelists(library_cache)
+                event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})
+                return self._send_json({"ok": True, **res})
+            if path == "/api/organize/undo":
+                res = organizer.undo_last()
+                library_cache = scan_multi_root_library(neon_config)
+                event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})
+                return self._send_json({"ok": True, **res})
+            if path == "/api/logs/clear":
+                with logger.lock:
+                    logger.history.clear()
+                    logger.error_count = 0
+                return self._send_json({"ok": True})
+            if path == "/api/logs/open":
+                if os.path.exists(LOG_FILE) and sys.platform == "win32":
+                    subprocess.Popen(["notepad.exe", LOG_FILE], creationflags=0)
+                return self._send_json({"ok": True})
+            if path == "/api/shutdown":
+                rgg_session.stop_download()
+                threading.Timer(0.1, lambda: os._exit(0)).start()
+                return self._send_json({"ok": True})
+        except Exception as e:
+            logger.log("ERROR", f"API {path}: {e}")
+            return self._send_json({"ok": False, "error": str(e)}, status=400)
+
+        return self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
+
+
+def main():
+    global HTTP_SERVER
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+
+    HTTP_SERVER = ThreadingHTTPServer(("127.0.0.1", args.port), NeonAPIHandler)
+    actual_port = HTTP_SERVER.server_address[1]
+    print(f'NEON_ENGINE_READY {json.dumps({"port": actual_port})}', flush=True)
+    logger.log("INFO", f"Neon Retro Engine ready on http://127.0.0.1:{actual_port}")
+    try:
+        HTTP_SERVER.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
