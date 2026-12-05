@@ -1,15 +1,20 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, dialog, protocol, shell, Tray, Menu, nativeImage } = require('electron');
 const { spawn } = require('child_process');
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
+const IS_PORTABLE = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
 const APP_ROOT = app.isPackaged
   ? (process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath))
   : path.resolve(__dirname, '..');
 
-const DATA_ROOT = path.join(APP_ROOT, 'data');
+const DATA_ROOT = (app.isPackaged && !IS_PORTABLE)
+  ? path.join(app.getPath('appData'), 'Neon Retro Manager', 'data')
+  : path.join(APP_ROOT, 'data');
 const BOXSHELF_DATA_DIR = path.join(DATA_ROOT, 'boxshelf');
+fs.mkdirSync(DATA_ROOT, { recursive: true });
 fs.mkdirSync(BOXSHELF_DATA_DIR, { recursive: true });
 
 if (process.platform === 'win32') {
@@ -85,7 +90,7 @@ function startPythonSidecar() {
 
     engineProc = spawn(cmd, args, {
       cwd: APP_ROOT,
-      env: { ...process.env, NEON_APP_ROOT: APP_ROOT },
+      env: { ...process.env, NEON_APP_ROOT: APP_ROOT, NEON_DATA_DIR: DATA_ROOT },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -294,7 +299,75 @@ ipcMain.handle('neon:pickFile', async (_e, filters) => {
 });
 ipcMain.handle('neon:syncBoxshelf', async () => syncFromEnginePort(enginePort, boxshelfApi));
 ipcMain.handle('neon:openExternal', (_e, u) => { if (typeof u === 'string' && u.startsWith('http')) shell.openExternal(u); return { ok: true }; });
-ipcMain.handle('neon:appInfo', () => ({ appRoot: APP_ROOT, enginePort, version: app.getVersion() }));
+ipcMain.handle('neon:appInfo', () => ({ appRoot: APP_ROOT, dataRoot: DATA_ROOT, isPortable: IS_PORTABLE, enginePort, version: app.getVersion() }));
+
+// =====================================================================
+// GITHUB AUTO-UPDATER (NSIS in-place autoUpdater + Portable release check)
+// =====================================================================
+let _autoUpdater = null;
+let _latestReleaseUrl = 'https://github.com/astonat/neon-retro-manager/releases/latest';
+
+function sendUpdaterStatus(payload) {
+  if (hostWin && !hostWin.isDestroyed()) {
+    hostWin.webContents.send('neon:updaterStatus', payload);
+  }
+}
+
+function initUpdater() {
+  if (app.isPackaged && !IS_PORTABLE) {
+    try {
+      const { autoUpdater } = require('electron-updater');
+      autoUpdater.autoDownload = false;
+      autoUpdater.on('checking-for-update', () => sendUpdaterStatus({ state: 'checking' }));
+      autoUpdater.on('update-available', (info) => sendUpdaterStatus({ state: 'available', version: info.version }));
+      autoUpdater.on('update-not-available', () => sendUpdaterStatus({ state: 'uptodate' }));
+      autoUpdater.on('download-progress', (p) => sendUpdaterStatus({ state: 'downloading', percent: p.percent }));
+      autoUpdater.on('update-downloaded', () => sendUpdaterStatus({ state: 'downloaded' }));
+      autoUpdater.on('error', () => sendUpdaterStatus({ state: 'error' }));
+      _autoUpdater = autoUpdater;
+    } catch {}
+  }
+}
+
+function checkGithubReleaseFallback() {
+  sendUpdaterStatus({ state: 'checking' });
+  const req = https.get(
+    'https://api.github.com/repos/astonat/neon-retro-manager/releases/latest',
+    { headers: { 'User-Agent': 'NeonRetroManager' } },
+    (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c));
+      res.on('end', () => {
+        try {
+          const data = JSON.parse(body);
+          const tag = String(data.tag_name || '').replace(/^v/, '');
+          if (data.html_url) _latestReleaseUrl = data.html_url;
+          const cur = app.getVersion();
+          if (tag && tag !== cur) sendUpdaterStatus({ state: 'available', version: tag });
+          else sendUpdaterStatus({ state: 'uptodate' });
+        } catch {
+          sendUpdaterStatus({ state: 'error' });
+        }
+      });
+    }
+  );
+  req.on('error', () => sendUpdaterStatus({ state: 'error' }));
+}
+
+ipcMain.handle('updater:check', async () => {
+  if (_autoUpdater) { try { await _autoUpdater.checkForUpdates(); } catch { sendUpdaterStatus({ state: 'error' }); } }
+  else checkGithubReleaseFallback();
+  return { ok: true };
+});
+ipcMain.handle('updater:download', async () => {
+  if (_autoUpdater) { try { await _autoUpdater.downloadUpdate(); } catch { sendUpdaterStatus({ state: 'error' }); } }
+  else shell.openExternal(_latestReleaseUrl);
+  return { ok: true };
+});
+ipcMain.handle('updater:install', () => {
+  if (_autoUpdater) _autoUpdater.quitAndInstall(false, true);
+  return { ok: true };
+});
 
 if (firstInstance) {
   app.on('second-instance', () => {
@@ -311,6 +384,11 @@ if (firstInstance) {
       connectEngineEvents(enginePort);
       createHostWindow();
       setupTray();
+      initUpdater();
+      setTimeout(() => {
+        if (_autoUpdater) _autoUpdater.checkForUpdates().catch(() => {});
+        else checkGithubReleaseFallback();
+      }, 4500);
     } catch (err) {
       dialog.showErrorBox('Neon Retro Manager Startup Error', String(err && err.stack || err));
       shutdownApp();

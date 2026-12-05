@@ -44,6 +44,9 @@
                 <button class="nav-item" data-view="organizer" onclick="switchView('organizer')">
                     <span>🗂️</span> Folder Organizer
                 </button>
+                <button class="nav-item" data-view="ftp" onclick="switchView('ftp')">
+                    <span>📡</span> Console FTP
+                </button>
 
                 <div class="nav-section-label">System &amp; Suite</div>
                 <button class="nav-item" data-view="emulators" onclick="switchView('emulators')">
@@ -309,6 +312,8 @@
                     <div class="stat-card"><div class="stat-label">Failed</div><div class="stat-value" id="dl-stat-fail">0</div></div>
                 </div>
 
+                <div id="dl-dest-banner" class="mono" style="font-size:11px;color:var(--text-secondary);margin-bottom:10px;"></div>
+                <div id="dl-issues-box" style="display:none;margin-bottom:12px;"></div>
                 <div id="dl-slots-container"></div>
             </section>
 
@@ -361,7 +366,7 @@
                         <div class="form-grid" style="margin-bottom:10px;">
                             <div class="form-label">RetroBat Root</div>
                             <div style="display:flex;gap:6px;">
-                                <input type="text" id="org-rb-root" class="glass-input" style="flex:1;" />
+                                <input type="text" id="org-rb-root" class="glass-input" style="flex:1;" placeholder="Pick your RetroBat folder (e.g. D:\RetroBat)" />
                                 <button class="icon-btn sm" onclick="pickFolderInto('org-rb-root')">Browse</button>
                             </div>
                             <div class="form-label">Organization Mode</div>
@@ -425,6 +430,79 @@
                 <div class="glass-card">
                     <div class="section-eyebrow">Per-Console Folder Overrides &amp; Preferred Emulators</div>
                     <div id="console-overrides-grid"></div>
+                </div>
+            </section>
+
+            <!-- 7B. CONSOLE FTP (JAILBROKEN CONSOLES) -->
+            <section id="view-ftp" class="view-pane">
+                <div class="pane-header">
+                    <div>
+                        <div class="pane-title">Console FTP — ROM &amp; Package Transfer</div>
+                        <div class="pane-subtitle">Push ISOs, PKGs, VPKs, CIAs, and XEXs to jailbroken PS3, PS4, PS Vita, Switch, Xbox 360, Wii U &amp; 3DS</div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                        <button class="icon-btn" onclick="saveFtpProfile()">💾 Save Console</button>
+                        <button class="icon-btn danger" onclick="deleteFtpProfile()">🗑️</button>
+                        <button class="icon-btn primary" onclick="ftpConnect()">📡 Connect</button>
+                    </div>
+                </div>
+
+                <div class="glass-card" style="margin-bottom:14px;">
+                    <div style="display:grid;grid-template-columns:180px 210px 1fr 85px 120px 120px;gap:8px;align-items:center;margin-bottom:10px;">
+                        <select id="ftp-profile-select" class="glass-select" style="max-width:none;" onchange="onSelectFtpProfile(this.value)">
+                            <option value="">Saved Consoles...</option>
+                        </select>
+                        <select id="ftp-preset-select" class="glass-select" style="max-width:none;" onchange="onFtpPresetChange(this.value)"></select>
+                        <input type="text" id="ftp-host" class="glass-input mono" placeholder="Console IP (e.g. 192.168.1.50)" />
+                        <input type="number" id="ftp-port" class="glass-input mono" value="21" />
+                        <input type="text" id="ftp-user" class="glass-input" value="anonymous" placeholder="User" />
+                        <input type="password" id="ftp-pass" class="glass-input" placeholder="Password" />
+                    </div>
+                    <div id="ftp-quick-paths" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+                </div>
+
+                <div id="ftp-transfer-card" class="glass-card" style="display:none;margin-bottom:14px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                        <span id="ftp-tx-label" class="mono" style="font-size:12px;">Transferring...</span>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <span id="ftp-tx-speed" class="pill solid">0 MB/s</span>
+                            <button class="icon-btn sm danger" onclick="apiPost('/api/ftp/cancel')">Cancel</button>
+                        </div>
+                    </div>
+                    <div class="mini-progress-track"><div class="mini-progress-fill" id="ftp-tx-bar"></div></div>
+                </div>
+
+                <div class="bento-2">
+                    <div class="glass-card">
+                        <div class="section-eyebrow">
+                            <span>Upload Files to Console</span>
+                            <button class="icon-btn sm primary" onclick="ftpPickAndUpload()">⬆ Pick &amp; Upload ROM/PKG</button>
+                        </div>
+                        <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;">
+                            Or select a game from your <b>Installed Vault</b> below to push directly to <span id="ftp-target-dir-lbl" class="mono">/</span>:
+                        </div>
+                        <div id="ftp-vault-quicklist" style="max-height:340px;overflow-y:auto;"></div>
+                    </div>
+
+                    <div class="glass-card">
+                        <div class="section-eyebrow">
+                            <span>Remote Console Directory</span>
+                            <div style="display:flex;gap:6px;">
+                                <button class="icon-btn sm" onclick="ftpUpDir()">↑ Up</button>
+                                <button class="icon-btn sm" onclick="ftpRefreshDir()">🔄 Refresh</button>
+                            </div>
+                        </div>
+                        <div style="display:flex;gap:6px;margin-bottom:10px;">
+                            <input type="text" id="ftp-remote-path" class="glass-input mono" style="flex:1;" value="/" onkeydown="if(event.key==='Enter') ftpListDir(this.value)" />
+                            <button class="icon-btn sm" onclick="ftpListDir(document.getElementById('ftp-remote-path').value)">Go</button>
+                        </div>
+                        <div style="max-height:340px;overflow-y:auto;">
+                            <table class="data-table">
+                                <thead><tr><th>Name</th><th>Size</th><th style="text-align:right;">Actions</th></tr></thead>
+                                <tbody id="ftp-remote-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -556,6 +634,21 @@
             <div class="modal-foot">
                 <button class="icon-btn" onclick="closeCfgModal()">Cancel</button>
                 <button class="icon-btn primary" onclick="confirmApplyCfg()">⚡ Write Settings</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SAVE URL GROUP / FTP PROFILE MODAL -->
+    <div class="modal-backdrop" id="modal-group-save" onclick="if(event.target===this) closeGroupSaveModal()">
+        <div class="modal-card" style="max-width:420px;">
+            <div class="modal-head"><span id="modal-save-title">💾 Save URL Group</span><button class="icon-btn sm" onclick="closeGroupSaveModal()">✕</button></div>
+            <div class="modal-body">
+                <div class="form-label">Name</div>
+                <input type="text" id="grp-save-name" class="glass-input" placeholder="e.g. PS3 Redump, PS3 webMAN..." onkeydown="if(event.key==='Enter') confirmSaveNameModal()" />
+            </div>
+            <div class="modal-foot">
+                <button class="icon-btn" onclick="closeGroupSaveModal()">Cancel</button>
+                <button class="icon-btn primary" onclick="confirmSaveNameModal()">Save</button>
             </div>
         </div>
     </div>

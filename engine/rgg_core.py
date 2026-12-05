@@ -75,7 +75,10 @@ elif getattr(sys, 'frozen', False):
     APP_DIR = os.path.dirname(sys.executable)
 else:
     APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR      = os.path.join(APP_DIR, 'data')
+if os.environ.get('NEON_DATA_DIR'):
+    DATA_DIR = os.environ['NEON_DATA_DIR']
+else:
+    DATA_DIR = os.path.join(APP_DIR, 'data')
 SETTINGS_FILE = os.path.join(DATA_DIR, f'{APP_NAME}_settings.json')
 GROUPS_FILE   = os.path.join(DATA_DIR, f'{APP_NAME}_groups.json')
 DAT_GROUPS_FILE = os.path.join(DATA_DIR, f'{APP_NAME}_dat_groups.json')
@@ -1064,9 +1067,16 @@ def make_subset_torrent(torrent_data: bytes, selected_filenames: set) -> bytes:
 
 
 def find_aria2c() -> str | None:
-    """Find aria2c.exe in data/, or via the system PATH."""
-    if os.path.isfile(ARIA2C_FILE):
-        return ARIA2C_FILE
+    """Find aria2c.exe in data/, bundled sidecar resources, or system PATH."""
+    candidates = [
+        ARIA2C_FILE,
+        os.path.join(os.path.dirname(sys.executable), 'data', 'aria2c.exe'),
+        os.path.join(getattr(sys, '_MEIPASS', ''), 'data', 'aria2c.exe'),
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'aria2c.exe'),
+    ]
+    for cand in candidates:
+        if cand and os.path.isfile(cand):
+            return cand
     import shutil
     return shutil.which('aria2c') or shutil.which('aria2c.exe')
 

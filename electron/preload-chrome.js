@@ -14,4 +14,12 @@ contextBridge.exposeInMainWorld('neonChrome', {
     ipcRenderer.on('neon:windowState', h);
     return () => ipcRenderer.removeListener('neon:windowState', h);
   },
+  checkUpdate: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (cb) => {
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('neon:updaterStatus', h);
+    return () => ipcRenderer.removeListener('neon:updaterStatus', h);
+  },
 });

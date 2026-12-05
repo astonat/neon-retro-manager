@@ -10,6 +10,7 @@ a = Analysis(
     datas=[
         (os.path.join(ROOT, 'web'), 'web'),
         (os.path.join(ROOT, 'assets'), 'assets'),
+        (os.path.join(ROOT, 'data', 'aria2c.exe'), 'data'),
     ],
     hiddenimports=[
         'engine.rgg_core',

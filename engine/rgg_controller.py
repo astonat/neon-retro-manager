@@ -248,9 +248,9 @@ class RggSession:
     def get_dest_dir(self) -> str:
         base = os.path.expandvars(os.path.expanduser((self.dest_base or "").strip()))
         if not base:
-            base = os.path.join(core.APP_DIR, "downloads")
+            base = os.path.join(os.path.expanduser("~"), "Downloads", "NeonRetro")
         elif not os.path.isabs(base):
-            base = os.path.join(core.APP_DIR, base)
+            base = os.path.join(os.path.expanduser("~"), "Downloads", "NeonRetro", base)
         name = self.destination_set_name() or "ROMs"
         if os.path.normcase(os.path.basename(os.path.normpath(base))) == os.path.normcase(name):
             return os.path.normpath(base)

@@ -1,7 +1,7 @@
 {
   "name": "neon-retro-manager",
   "productName": "Neon Retro Manager",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Unified ROM Curator, Library Organizer, Emulator Configurator & 3D Boxshelf Suite",
   "license": "GPL-3.0-only",
   "main": "electron/main.js",
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --remote-debugging-port=9222",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win"
   },
   "devDependencies": {
     "electron": "^39.2.0",
@@ -35,8 +35,28 @@
       }
     ],
     "win": {
-      "target": "portable",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "assets/neon-retro.ico"
-    }
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "astonat",
+        "repo": "neon-retro-manager"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

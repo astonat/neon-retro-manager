@@ -101,6 +101,9 @@
     </div>
 
     <div class="right-cluster">
+      <button class="cmd-btn" id="btn-updater" onclick="handleUpdateClick()" title="Check GitHub for updates">
+        <span id="updater-label">⟳ Updates</span>
+      </button>
       <button class="cmd-btn" onclick="window.neonChrome.triggerCommandPalette()" title="Command Palette (Ctrl+K)">
         <span>⌘ Search</span>
         <span class="kbd">Ctrl+K</span>
@@ -131,6 +134,36 @@
   window.neonChrome.onWindowState((st) => {
     if (st && typeof st.onTop === 'boolean') {
       document.getElementById('btn-pin').classList.toggle('pin-active', st.onTop);
+    }
+  });
+
+  let updaterState = 'idle';
+  function handleUpdateClick() {
+    if (updaterState === 'available') window.neonChrome.downloadUpdate();
+    else if (updaterState === 'downloaded') window.neonChrome.installUpdate();
+    else window.neonChrome.checkUpdate();
+  }
+  window.neonChrome.onUpdaterStatus((st) => {
+    if (!st) return;
+    updaterState = st.state || 'idle';
+    const btn = document.getElementById('btn-updater');
+    const lbl = document.getElementById('updater-label');
+    if (st.state === 'checking') lbl.textContent = '⟳ Checking...';
+    else if (st.state === 'available') {
+      lbl.textContent = `⬇ Update v${st.version}`;
+      btn.style.borderColor = '#00F0FF';
+      btn.style.color = '#FFFFFF';
+    } else if (st.state === 'downloading') {
+      lbl.textContent = `⬇ ${Math.round(st.percent || 0)}%`;
+    } else if (st.state === 'downloaded') {
+      lbl.textContent = '↻ Restart & Install';
+      btn.style.background = '#FFFFFF';
+      btn.style.color = '#000000';
+    } else if (st.state === 'uptodate') {
+      lbl.textContent = '✓ Up to date';
+      setTimeout(() => { if (updaterState === 'uptodate') lbl.textContent = '⟳ Updates'; }, 3500);
+    } else if (st.state === 'error') {
+      lbl.textContent = '⟳ Updates';
     }
   });
 </script>

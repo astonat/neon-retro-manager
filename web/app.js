@@ -72,8 +72,9 @@ function switchView(v) {
     document.querySelectorAll(".nav-item[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === v));
 
     if (v === "vault") renderVaultGrid();
-    if (v === "organizer") renderOrganizerView();
-    if (v === "emulators") renderEmulatorsView();
+    if (v === "organizer") renderOrganizerView(true);
+    if (v === "ftp") renderFtpView(true);
+    if (v === "emulators") renderEmulatorsView(true);
     if (v === "logs") renderLogs();
     if (v === "selection") renderSelectionView();
     if (v === "compat") renderCompatView();
@@ -147,6 +148,7 @@ async function loadState(syncInputs = false) {
     state.library = data.library || { systems: {}, total_roms: 0 };
     state.emulators = data.emulators || {};
     state.rgg = data.rgg || {};
+    state.ftp = data.ftp || { presets: {}, profiles: [], active_job: null };
     state.logs = data.logs || [];
     state.telemetry = data.telemetry || {};
     state.extraRoots = listClone(state.config.extra_rom_roots || []);
@@ -163,8 +165,8 @@ async function loadState(syncInputs = false) {
     if (state.currentView === "compat") renderCompatView();
     if (state.currentView === "downloads") renderDownloadsView();
     if (state.currentView === "vault") renderVaultGrid();
-    if (state.currentView === "organizer") renderOrganizerView();
-    if (state.currentView === "emulators") renderEmulatorsView();
+    if (state.currentView === "organizer") renderOrganizerView(syncInputs);
+    if (state.currentView === "emulators") renderEmulatorsView(syncInputs);
     if (state.currentView === "logs") renderLogs();
 }
 
@@ -276,6 +278,18 @@ function connectSSE() {
         if (!d.scanning) await refreshRggState();
     });
     es.addEventListener("library_updated", () => loadState(false));
+    es.addEventListener("ftp_progress", (e) => {
+        try {
+            const job = JSON.parse(e.data);
+            renderFtpProgress(job);
+            if (job.status === "completed") {
+                showToast(`FTP ${job.direction} finished: ${job.filename}`);
+                if (job.direction === "upload") ftpRefreshDir();
+            } else if (job.status === "failed") {
+                showToast(`FTP error: ${job.error || "Transfer failed"}`, 5000);
+            }
+        } catch {}
+    });
 }
 
 async function refreshRggState() {
@@ -328,22 +342,57 @@ function onSelectUrlGroup(name) {
     document.getElementById("rgg-urls").value = raw;
 }
 
-async function saveCurrentUrlGroup() {
-    const name = prompt("Enter a name for this URL Group:");
-    if (!name) return;
+let _saveModalMode = "url_group";
+function saveCurrentUrlGroup() {
+    const urls = document.getElementById("rgg-urls").value.split("\n").map(s => s.trim()).filter(Boolean);
+    if (!urls.length) return showToast("Enter at least one source URL first.");
+    _saveModalMode = "url_group";
+    document.getElementById("modal-save-title").textContent = "💾 Save URL Group";
+    const inp = document.getElementById("grp-save-name");
+    inp.value = document.getElementById("rgg-group-select").value || "";
+    document.getElementById("modal-group-save").classList.add("open");
+    setTimeout(() => inp.focus(), 20);
+}
+function closeGroupSaveModal() {
+    document.getElementById("modal-group-save").classList.remove("open");
+}
+async function confirmSaveNameModal() {
+    const name = document.getElementById("grp-save-name").value.trim();
+    if (!name) return showToast("Enter a name.");
+    if (_saveModalMode === "ftp_profile") {
+        const res = await apiPost("/api/ftp/profile/save", {
+            name,
+            preset: document.getElementById("ftp-preset-select").value,
+            host: document.getElementById("ftp-host").value.trim(),
+            port: Number(document.getElementById("ftp-port").value || 21),
+            user: document.getElementById("ftp-user").value.trim() || "anonymous",
+            password: document.getElementById("ftp-pass").value
+        });
+        if (res.ok) {
+            state.ftp.profiles = res.profiles;
+            populateFtpSelectors();
+            document.getElementById("ftp-profile-select").value = name;
+            closeGroupSaveModal();
+            showToast(`Saved console "${name}"`);
+        }
+        return;
+    }
     const urls = document.getElementById("rgg-urls").value.split("\n").map(s => s.trim()).filter(Boolean);
     const res = await apiPost("/api/rgg/group/save", { name, urls });
     if (res.ok) {
         state.rgg.groups = res.groups;
         populateSelectors();
         document.getElementById("rgg-group-select").value = name;
+        closeGroupSaveModal();
         showToast(`Saved URL Group "${name}"`);
+    } else {
+        showToast(res.error || "Failed to save group");
     }
 }
 
 async function deleteCurrentUrlGroup() {
     const name = document.getElementById("rgg-group-select").value;
-    if (!name || !confirm(`Delete URL Group "${name}"?`)) return;
+    if (!name) return showToast("Select a saved group to delete.");
     const res = await apiPost("/api/rgg/group/delete", { name });
     if (res.ok) {
         state.rgg.groups = res.groups;
@@ -550,8 +599,9 @@ async function saveRggDlSettings() {
 
 async function startRggDownload() {
     const res = await apiPost("/api/rgg/download/start", {});
+    await refreshRggState();
     if (res.ok) showToast("Download engine started");
-    else showToast(res.error || "Could not start downloads");
+    else showToast(res.error || "Select ROMs in Selection & 1G1R first", 4500);
 }
 async function pauseResumeDownload() { await apiPost("/api/rgg/download/pause", {}); }
 async function stopRggDownload() { await apiPost("/api/rgg/download/stop", {}); }
@@ -563,11 +613,28 @@ function renderDownloadsView() {
     document.getElementById("dl-stat-skip").textContent = st.skipped || 0;
     document.getElementById("dl-stat-fail").textContent = st.failed || 0;
 
+    const destBanner = document.getElementById("dl-dest-banner");
+    if (destBanner) destBanner.textContent = `Destination: ${st.dest_dir || state.rgg.dest_resolved || ""}`;
+
+    const issBox = document.getElementById("dl-issues-box");
+    const issues = st.issues || [];
+    if (issBox) {
+        if (issues.length) {
+            issBox.style.display = "block";
+            issBox.innerHTML = `<div class="glass-card" style="border-color:rgba(255,255,255,0.28);padding:10px 14px;">
+                <div class="section-eyebrow" style="margin-bottom:6px;">Download Issues (${issues.length})</div>
+                ${issues.slice(-8).map(i => `<div class="mono" style="font-size:11px;color:var(--text-secondary);">${esc(i)}</div>`).join("")}
+            </div>`;
+        } else {
+            issBox.style.display = "none";
+        }
+    }
+
     const slots = Object.entries(state.rgg.dl_slots || {});
     const box = document.getElementById("dl-slots-container");
     if (!slots.length) {
         box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-muted);padding:32px;">
-            No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>.
+            ${state.rgg.dl_running ? "Preparing download queue..." : "No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>."}
         </div>`;
         return;
     }
@@ -685,35 +752,37 @@ async function launchRetroBat() {
 /* ==========================================================================
    7. FOLDER ORGANIZER (DUAL MODE)
    ========================================================================== */
-function renderOrganizerView() {
+function renderOrganizerView(syncInputs = false) {
     const c = state.config || {};
-    document.getElementById("org-rb-root").value = c.retrobat_root || "";
-    document.getElementById("org-mode").value = c.organization_mode || "link_only";
-    document.getElementById("org-auto-extract").checked = c.auto_extract_zip !== false;
-    document.getElementById("org-delete-zip").checked = Boolean(c.delete_zip_after_extract);
+    if (syncInputs) {
+        document.getElementById("org-rb-root").value = c.retrobat_root || "";
+        document.getElementById("org-mode").value = c.organization_mode || "link_only";
+        document.getElementById("org-auto-extract").checked = c.auto_extract_zip !== false;
+        document.getElementById("org-delete-zip").checked = Boolean(c.delete_zip_after_extract);
+
+        const grid = document.getElementById("console-overrides-grid");
+        const customPaths = c.custom_console_paths || {};
+        const selEmus = c.selected_emulators || {};
+        grid.innerHTML = state.systems.map(s => `
+            <div class="list-row" style="display:grid;grid-template-columns:190px 150px 1fr auto;gap:8px;align-items:center;">
+                <span style="font-weight:600;">${esc(s.name)} <span class="mono" style="color:var(--text-muted);font-size:10px;">/${esc(s.id)}</span></span>
+                <select class="glass-select" data-emu-id="${esc(s.id)}">
+                    ${s.candidates.map(e => `<option value="${esc(e)}" ${(selEmus[s.id] || s.emulator) === e ? "selected" : ""}>${esc(e)}</option>`).join("")}
+                </select>
+                <input type="text" class="glass-input mono" id="cpath-${esc(s.id)}" data-cpath-id="${esc(s.id)}" value="${esc(customPaths[s.id] || "")}" placeholder="${esc((c.retrobat_root || "RetroBat") + "\\roms\\" + s.id)}" />
+                <button class="icon-btn sm" onclick="pickFolderInto('cpath-${esc(s.id)}')">Browse</button>
+            </div>
+        `).join("");
+    }
 
     const exBox = document.getElementById("extra-roots-list");
     exBox.innerHTML = state.extraRoots.length
         ? state.extraRoots.map((p, i) => `
             <div class="list-row" style="padding:5px 10px;">
                 <span class="mono" style="font-size:11px;">${esc(p)}</span>
-                <button class="icon-btn sm danger" onclick="state.extraRoots.splice(${i},1);renderOrganizerView()">✕</button>
+                <button class="icon-btn sm danger" onclick="state.extraRoots.splice(${i},1);renderOrganizerView(false)">✕</button>
             </div>`).join("")
         : `<div style="font-size:11.5px;color:var(--text-muted);">No extra ROM roots linked beyond RetroBat.</div>`;
-
-    const grid = document.getElementById("console-overrides-grid");
-    const customPaths = c.custom_console_paths || {};
-    const selEmus = c.selected_emulators || {};
-    grid.innerHTML = state.systems.map(s => `
-        <div class="list-row" style="display:grid;grid-template-columns:190px 150px 1fr auto;gap:8px;align-items:center;">
-            <span style="font-weight:600;">${esc(s.name)} <span class="mono" style="color:var(--text-muted);font-size:10px;">/${esc(s.id)}</span></span>
-            <select class="glass-select" data-emu-id="${esc(s.id)}">
-                ${s.candidates.map(e => `<option value="${esc(e)}" ${(selEmus[s.id] || s.emulator) === e ? "selected" : ""}>${esc(e)}</option>`).join("")}
-            </select>
-            <input type="text" class="glass-input mono" id="cpath-${esc(s.id)}" data-cpath-id="${esc(s.id)}" value="${esc(customPaths[s.id] || "")}" placeholder="${esc(c.retrobat_root || "C:\\RetroBat")}\\roms\\${esc(s.id)}" />
-            <button class="icon-btn sm" onclick="pickFolderInto('cpath-${esc(s.id)}')">Browse</button>
-        </div>
-    `).join("");
 }
 
 async function addExtraRomRoot() {
@@ -793,6 +862,172 @@ async function undoLastOrganize() {
 }
 
 /* ==========================================================================
+   7B. CONSOLE FTP (JAILBROKEN CONSOLES)
+   ========================================================================== */
+let _ftpInited = false;
+function renderFtpView(sync = false) {
+    populateFtpSelectors();
+    if (!_ftpInited && sync) {
+        _ftpInited = true;
+        const firstPreset = Object.keys((state.ftp && state.ftp.presets) || {})[0];
+        if (firstPreset) onFtpPresetChange(firstPreset);
+    }
+    const qBox = document.getElementById("ftp-vault-quicklist");
+    const items = [];
+    for (const [sid, sdata] of Object.entries((state.library && state.library.systems) || {})) {
+        for (const r of (sdata.roms || [])) {
+            if (!r.is_folder) items.push({ ...r, sys_id: sid });
+        }
+    }
+    qBox.innerHTML = items.length
+        ? items.slice(0, 120).map((r, i) => `
+            <div class="list-row" style="padding:6px 10px;">
+                <div style="min-width:0;flex:1;">
+                    <div style="font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</div>
+                    <div class="mono" style="font-size:10px;color:var(--text-muted);">${esc(r.sys_id.toUpperCase())} • ${esc(r.size_label)}</div>
+                </div>
+                <button class="icon-btn sm primary" onclick="ftpUploadLocalPath('${esc(r.path.replace(/\\/g, "\\\\"))}')">⬆ Send</button>
+            </div>`).join("")
+        : `<div style="color:var(--text-muted);font-size:12px;">No vault ROMs scanned yet. Use <b>⬆ Pick &amp; Upload ROM/PKG</b> above.</div>`;
+}
+
+function populateFtpSelectors() {
+    const pSel = document.getElementById("ftp-preset-select");
+    const presets = (state.ftp && state.ftp.presets) || {};
+    if (pSel && !pSel.options.length && Object.keys(presets).length) {
+        pSel.innerHTML = Object.keys(presets).map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+    }
+    const profSel = document.getElementById("ftp-profile-select");
+    const profs = (state.ftp && state.ftp.profiles) || [];
+    if (profSel) {
+        const cur = profSel.value;
+        profSel.innerHTML = `<option value="">Saved Consoles...</option>` + profs.map(p => `<option value="${esc(p.name)}">${esc(p.name)} (${esc(p.host)})</option>`).join("");
+        if (cur) profSel.value = cur;
+    }
+}
+
+function onFtpPresetChange(name) {
+    const preset = ((state.ftp && state.ftp.presets) || {})[name];
+    if (!preset) return;
+    document.getElementById("ftp-port").value = preset.port || 21;
+    const qp = document.getElementById("ftp-quick-paths");
+    qp.innerHTML = (preset.paths || []).map(p => `<button class="chip-toggle" onclick="ftpListDir('${esc(p)}')">${esc(p)}</button>`).join("");
+}
+
+function onSelectFtpProfile(name) {
+    const p = ((state.ftp && state.ftp.profiles) || []).find(x => x.name === name);
+    if (!p) return;
+    document.getElementById("ftp-preset-select").value = p.preset || "Custom";
+    onFtpPresetChange(p.preset || "Custom");
+    document.getElementById("ftp-host").value = p.host || "";
+    document.getElementById("ftp-port").value = p.port || 21;
+    document.getElementById("ftp-user").value = p.user || "anonymous";
+    document.getElementById("ftp-pass").value = p.password || "";
+}
+
+function saveFtpProfile() {
+    _saveModalMode = "ftp_profile";
+    document.getElementById("modal-save-title").textContent = "💾 Save Console FTP Profile";
+    const inp = document.getElementById("grp-save-name");
+    inp.value = document.getElementById("ftp-profile-select").value || "";
+    document.getElementById("modal-group-save").classList.add("open");
+    setTimeout(() => inp.focus(), 20);
+}
+
+async function deleteFtpProfile() {
+    const name = document.getElementById("ftp-profile-select").value;
+    if (!name) return;
+    const res = await apiPost("/api/ftp/profile/delete", { name });
+    if (res.ok) { state.ftp.profiles = res.profiles; populateFtpSelectors(); showToast(`Removed "${name}"`); }
+}
+
+function _ftpConnPayload() {
+    return {
+        host: document.getElementById("ftp-host").value.trim(),
+        port: Number(document.getElementById("ftp-port").value || 21),
+        user: document.getElementById("ftp-user").value.trim() || "anonymous",
+        password: document.getElementById("ftp-pass").value
+    };
+}
+
+async function ftpConnect() {
+    await ftpListDir(document.getElementById("ftp-remote-path").value || "/");
+}
+async function ftpRefreshDir() {
+    await ftpListDir(document.getElementById("ftp-remote-path").value || "/");
+}
+function ftpUpDir() {
+    const cur = (document.getElementById("ftp-remote-path").value || "/").replace(/\/+$/, "");
+    const idx = cur.lastIndexOf("/");
+    ftpListDir(idx <= 0 ? "/" : cur.slice(0, idx));
+}
+
+async function ftpListDir(remotePath) {
+    const conn = _ftpConnPayload();
+    if (!conn.host) return showToast("Enter console IP address first.");
+    const res = await apiPost("/api/ftp/list", { ...conn, remote_path: remotePath });
+    if (!res.ok) return showToast(res.error || "FTP connection failed", 5000);
+    document.getElementById("ftp-remote-path").value = res.cwd || remotePath;
+    document.getElementById("ftp-target-dir-lbl").textContent = res.cwd || remotePath;
+    const tbody = document.getElementById("ftp-remote-tbody");
+    tbody.innerHTML = (res.entries || []).map(e => {
+        const full = (res.cwd === "/" ? "" : res.cwd) + "/" + e.name;
+        return `
+            <tr>
+                <td style="font-weight:${e.is_dir ? 700 : 400};cursor:${e.is_dir ? "pointer" : "default"};" ${e.is_dir ? `onclick="ftpListDir('${esc(full)}')"` : ""}>
+                    ${e.is_dir ? "📁" : "📄"} ${esc(e.name)}
+                </td>
+                <td class="mono">${e.is_dir ? "--" : fmtBytes(e.size)}</td>
+                <td style="text-align:right;white-space:nowrap;">
+                    ${!e.is_dir ? `<button class="icon-btn sm" onclick="ftpPullFile('${esc(full)}', ${e.size})">⬇ Pull</button>` : ""}
+                    <button class="icon-btn sm danger" onclick="ftpDeleteRemote('${esc(full)}', ${e.is_dir})">🗑️</button>
+                </td>
+            </tr>
+        `;
+    }).join("");
+}
+
+async function ftpPickAndUpload() {
+    if (!window.neon || !window.neon.pickFile) return showToast("Requires Electron desktop shell");
+    const fp = await window.neon.pickFile([{ name: "ROMs & Packages", extensions: ["*"] }]);
+    if (!fp || !fp.ok || !fp.path) return;
+    await ftpUploadLocalPath(fp.path);
+}
+
+async function ftpUploadLocalPath(localPath) {
+    const conn = _ftpConnPayload();
+    const remoteDir = document.getElementById("ftp-remote-path").value || "/";
+    const res = await apiPost("/api/ftp/upload", { ...conn, local_paths: [localPath], remote_dir: remoteDir });
+    if (!res.ok) showToast(res.error || "Upload failed");
+}
+
+async function ftpPullFile(remoteFile, size) {
+    if (!window.neon || !window.neon.pickFolder) return showToast("Requires Electron desktop shell");
+    const dest = await window.neon.pickFolder("");
+    if (!dest || !dest.ok || !dest.path) return;
+    const conn = _ftpConnPayload();
+    const res = await apiPost("/api/ftp/download", { ...conn, remote_file: remoteFile, local_dir: dest.path, size });
+    if (!res.ok) showToast(res.error || "Download failed");
+}
+
+async function ftpDeleteRemote(remotePath, isDir) {
+    const conn = _ftpConnPayload();
+    const res = await apiPost("/api/ftp/delete", { ...conn, remote_path: remotePath, is_dir: isDir });
+    if (res.ok) ftpRefreshDir();
+    else showToast(res.error || "Delete failed");
+}
+
+function renderFtpProgress(job) {
+    const card = document.getElementById("ftp-transfer-card");
+    if (!card || !job) return;
+    card.style.display = "block";
+    const pct = job.total_bytes > 0 ? Math.min(100, Math.round((job.bytes_done / job.total_bytes) * 100)) : 0;
+    document.getElementById("ftp-tx-label").textContent = `${job.direction === "upload" ? "⬆" : "⬇"} ${job.filename} (${job.status})`;
+    document.getElementById("ftp-tx-speed").textContent = `${pct}% • ${(job.speed_mbps || 0).toFixed(2)} MB/s`;
+    document.getElementById("ftp-tx-bar").style.width = `${pct}%`;
+}
+
+/* ==========================================================================
    8. EMULATORS, BRIDGES & API KEYS
    ========================================================================== */
 const EMU_PRESETS = {
@@ -807,7 +1042,7 @@ const EMU_PRESETS = {
     "Azahar": { Renderer: { graphics_api: "2", resolution_factor: "3", use_vsync_new: "true" } }
 };
 
-function renderEmulatorsView() {
+function renderEmulatorsView(syncInputs = false) {
     const box = document.getElementById("emulators-detected-list");
     box.innerHTML = Object.entries(state.emulators || {}).map(([name, info]) => `
         <div class="list-row">
@@ -822,11 +1057,13 @@ function renderEmulatorsView() {
         </div>
     `).join("");
 
-    document.getElementById("cfg-playnite-root").value = state.config.playnite_root || "";
-    const s = state.rgg.settings || {};
-    document.getElementById("key-ia-access").value = s.access || "";
-    document.getElementById("key-ia-secret").value = s.secret || "";
-    document.getElementById("key-gh-token").value = s.gh_token || "";
+    if (syncInputs) {
+        document.getElementById("cfg-playnite-root").value = state.config.playnite_root || "";
+        const s = state.rgg.settings || {};
+        document.getElementById("key-ia-access").value = s.access || "";
+        document.getElementById("key-ia-secret").value = s.secret || "";
+        document.getElementById("key-gh-token").value = s.gh_token || "";
+    }
 }
 
 async function previewEmuPreset(name) {
@@ -910,6 +1147,7 @@ function renderCmd() {
         { label: "⬇ 5. Download Queue", hint: "View", run: () => switchView("downloads") },
         { label: "🎮 Installed Vault", hint: "View", run: () => switchView("vault") },
         { label: "🗂️ Folder Organizer", hint: "View", run: () => switchView("organizer") },
+        { label: "📡 Console FTP (PS3/PS4/Vita/Switch/360)", hint: "View", run: () => switchView("ftp") },
         { label: "⚙️ Emulators & API Keys", hint: "View", run: () => switchView("emulators") },
         { label: "🎨 Theme Engine", hint: "View", run: () => switchView("theme") },
         { label: "🔄 Rescan Vault & Sync Boxshelf", hint: "Action", run: () => rescanVault().then(syncBoxshelfNow) },

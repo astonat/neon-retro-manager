@@ -31,6 +31,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from engine.rgg_controller import RggSession
+from engine.ftp_manager import CONSOLE_FTP_PRESETS, FtpManager
 from engine.library_manager import (
     SYSTEM_CATALOG,
     FolderOrganizer,
@@ -51,7 +52,7 @@ from engine.emu_config import (
     sync_retrobat_gamelists,
 )
 
-DATA_DIR = os.path.join(BASE_DIR, "data")
+DATA_DIR = os.environ.get("NEON_DATA_DIR") or os.path.join(BASE_DIR, "data")
 NEON_CONFIG_FILE = os.path.join(DATA_DIR, "neon_config.json")
 ORGANIZER_HISTORY_FILE = os.path.join(DATA_DIR, "organizer_history.json")
 LOG_FILE = os.path.join(DATA_DIR, "neon_retro.log")
@@ -63,7 +64,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(CACHE_DIR, exist_ok=True)
 
 DEFAULT_NEON_CONFIG = {
-    "retrobat_root": r"C:\RetroBat",
+    "retrobat_root": "",
     "playnite_root": os.path.expandvars(r"%APPDATA%\Playnite"),
     "extra_rom_roots": [],
     "custom_console_paths": {},
@@ -184,6 +185,7 @@ def save_neon_config(cfg: dict):
 neon_config = load_neon_config()
 library_cache = scan_multi_root_library(neon_config)
 organizer = FolderOrganizer(ORGANIZER_HISTORY_FILE)
+ftp_mgr = FtpManager(os.path.join(DATA_DIR, "ftp_profiles.json"), emit_cb=event_bus.emit)
 
 
 def _post_download_hook(dest_path: str):
@@ -238,6 +240,11 @@ def build_full_state() -> dict:
         "emulators": emulators,
         "emulator_profiles": list(EMULATOR_PROFILES.keys()),
         "rgg": rgg_session.get_state_snapshot(),
+        "ftp": {
+            "presets": CONSOLE_FTP_PRESETS,
+            "profiles": ftp_mgr.profiles,
+            "active_job": ftp_mgr.active_job,
+        },
         "logs": logs_copy,
         "telemetry": {
             "cpu": cpu,
@@ -507,6 +514,53 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
                     logger.history.clear()
                     logger.error_count = 0
                 return self._send_json({"ok": True})
+
+            # ── Console FTP Endpoints ────────────────────────────────────────
+            if path == "/api/ftp/list":
+                res = ftp_mgr.list_dir(
+                    body.get("host", ""), int(body.get("port") or 21),
+                    body.get("user", "anonymous"), body.get("password", ""),
+                    body.get("remote_path", "/"),
+                )
+                return self._send_json({"ok": True, **res})
+            if path == "/api/ftp/mkdir":
+                ftp_mgr.mkdir(
+                    body.get("host", ""), int(body.get("port") or 21),
+                    body.get("user", "anonymous"), body.get("password", ""),
+                    body.get("remote_path", ""),
+                )
+                return self._send_json({"ok": True})
+            if path == "/api/ftp/delete":
+                ftp_mgr.delete_file(
+                    body.get("host", ""), int(body.get("port") or 21),
+                    body.get("user", "anonymous"), body.get("password", ""),
+                    body.get("remote_path", ""), bool(body.get("is_dir", False)),
+                )
+                return self._send_json({"ok": True})
+            if path == "/api/ftp/upload":
+                jid = ftp_mgr.start_upload(
+                    body.get("host", ""), int(body.get("port") or 21),
+                    body.get("user", "anonymous"), body.get("password", ""),
+                    body.get("local_paths", []), body.get("remote_dir", "/"),
+                )
+                return self._send_json({"ok": True, "job_id": jid})
+            if path == "/api/ftp/download":
+                jid = ftp_mgr.start_download(
+                    body.get("host", ""), int(body.get("port") or 21),
+                    body.get("user", "anonymous"), body.get("password", ""),
+                    body.get("remote_file", ""), body.get("local_dir", ""),
+                    int(body.get("size", 0)),
+                )
+                return self._send_json({"ok": True, "job_id": jid})
+            if path == "/api/ftp/cancel":
+                ftp_mgr.cancel_transfer()
+                return self._send_json({"ok": True})
+            if path == "/api/ftp/profile/save":
+                profs = ftp_mgr.save_profile(body)
+                return self._send_json({"ok": True, "profiles": profs})
+            if path == "/api/ftp/profile/delete":
+                profs = ftp_mgr.delete_profile(body.get("name", ""))
+                return self._send_json({"ok": True, "profiles": profs})
             if path == "/api/logs/open":
                 if os.path.exists(LOG_FILE) and sys.platform == "win32":
                     subprocess.Popen(["notepad.exe", LOG_FILE], creationflags=0)
