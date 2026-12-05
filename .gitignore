@@ -11,3 +11,7 @@ _legacy_argon/
 *.log
 .DS_Store
 Thumbs.db
+
+data/neon_config.json
+data/organizer_history.json
+data/*.log
