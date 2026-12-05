@@ -11,9 +11,9 @@
     <div class="app-shell">
         <!-- LEFT SIDEBAR -->
         <aside class="sidebar">
-            <button class="shelf-cta" onclick="openBoxshelfView()">
-                <span>📦 Open 3D Boxshelf</span>
-                <span class="pill">Ctrl+B</span>
+            <button class="shelf-cta" onclick="closeNeonOverlay()">
+                <span>← Back to 3D Shelf</span>
+                <span class="pill">Esc</span>
             </button>
 
             <div class="nav-scroll">
@@ -52,9 +52,6 @@
                 <button class="nav-item" data-view="emulators" onclick="switchView('emulators')">
                     <span>⚙️</span> Emulators &amp; Keys
                     <span class="nav-badge" id="badge-emu-count">0</span>
-                </button>
-                <button class="nav-item" data-view="theme" onclick="switchView('theme')">
-                    <span>🎨</span> Theme Engine
                 </button>
                 <button class="nav-item" data-view="logs" onclick="switchView('logs')">
                     <span>⚠️</span> Live Logs

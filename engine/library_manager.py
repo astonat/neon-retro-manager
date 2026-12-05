@@ -104,6 +104,36 @@ def compute_md5(filepath: str) -> str:
     return h.hexdigest().lower()
 
 
+_BOXSHELF_CFG_CACHE = {"path": "", "mtime": 0.0, "systems": {}}
+_SKIP_SCAN_DIRS = {
+    "update", "dlc", "images", "videos", "manuals", "covers", "media", "boxart",
+    "bios", "ps2_bios", "ps2-bios-usa", "saves", "memcards", "cheats", "screenshots", "system",
+}
+_SKIP_UTILITY_RE = re.compile(r"(?:^|[_\-\s])bios(?:[_\-\s.]|$)|coverdl", re.I)
+
+
+def _load_boxshelf_rom_dirs(sys_id: str) -> list:
+    bs_id = SYSTEM_BY_ID.get(sys_id, {}).get("boxshelf_id")
+    data_dir = os.environ.get("NEON_DATA_DIR") or ""
+    if not bs_id or not data_dir:
+        return []
+    cfg_path = os.path.join(data_dir, "boxshelf", "config.json")
+    if not os.path.isfile(cfg_path):
+        return []
+    try:
+        mt = os.path.getmtime(cfg_path)
+        if _BOXSHELF_CFG_CACHE["path"] != cfg_path or _BOXSHELF_CFG_CACHE["mtime"] != mt:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            _BOXSHELF_CFG_CACHE["path"] = cfg_path
+            _BOXSHELF_CFG_CACHE["mtime"] = mt
+            _BOXSHELF_CFG_CACHE["systems"] = raw.get("systems") or {}
+        sys_cfg = _BOXSHELF_CFG_CACHE["systems"].get(bs_id) or {}
+        return [d for d in (sys_cfg.get("romDirs") or []) if d]
+    except Exception:
+        return []
+
+
 def get_system_rom_dirs(config: dict, sys_id: str) -> list:
     dirs = []
     overrides = config.get("custom_console_paths", {})
@@ -115,6 +145,7 @@ def get_system_rom_dirs(config: dict, sys_id: str) -> list:
     for extra in config.get("extra_rom_roots", []):
         if extra:
             dirs.append(os.path.join(extra, sys_id))
+    dirs.extend(_load_boxshelf_rom_dirs(sys_id))
     # Deduplicate preserving order
     seen = set()
     out = []
@@ -127,7 +158,7 @@ def get_system_rom_dirs(config: dict, sys_id: str) -> list:
 
 
 def scan_multi_root_library(config: dict) -> dict:
-    """Scans RetroBat + extra_rom_roots + custom_console_paths across all 25 systems."""
+    """Scans RetroBat + extra_rom_roots + custom_console_paths + Boxshelf romDirs recursively (depth <= 3)."""
     result = {}
     total_roms = 0
     for sys_def in SYSTEM_CATALOG:
@@ -142,21 +173,60 @@ def scan_multi_root_library(config: dict) -> dict:
         for rdir in rom_dirs:
             if not os.path.isdir(rdir):
                 continue
-            try:
-                entries = sorted(os.listdir(rdir))
-            except OSError:
-                continue
+            rdir_abs = os.path.abspath(rdir)
+            for sub_name, target_list in (("update", updates), ("dlc", dlcs)):
+                sub_p = os.path.join(rdir_abs, sub_name)
+                if os.path.isdir(sub_p):
+                    try:
+                        target_list.extend(os.listdir(sub_p))
+                    except OSError:
+                        pass
 
-            cue_stems = {os.path.splitext(f)[0].lower() for f in entries if f.lower().endswith(".cue")}
-            for fname in entries:
-                full_p = os.path.join(rdir, fname)
-                low = fname.lower()
-                norm_p = os.path.normcase(os.path.abspath(full_p))
-                if norm_p in seen_paths:
-                    continue
+            for cur_root, dirnames, filenames in os.walk(rdir_abs):
+                rel = os.path.relpath(cur_root, rdir_abs)
+                depth = 0 if rel == "." else len(rel.split(os.sep))
+                if depth >= 3:
+                    dirnames[:] = []
+                else:
+                    kept_dirs = []
+                    for dname in sorted(dirnames):
+                        dlow = dname.lower()
+                        if dlow in _SKIP_SCAN_DIRS or dlow.startswith(("thread_", ".")):
+                            continue
+                        full_d = os.path.join(cur_root, dname)
+                        norm_d = os.path.normcase(os.path.abspath(full_d))
+                        is_ps3_dir = os.path.isdir(os.path.join(full_d, "PS3_GAME"))
+                        is_360_dir = os.path.isfile(os.path.join(full_d, "default.xex"))
+                        is_wiiu_dir = os.path.isdir(os.path.join(full_d, "code"))
+                        is_ps4_dir = os.path.isfile(os.path.join(full_d, "eboot.bin"))
+                        if is_ps3_dir or is_360_dir or is_wiiu_dir or is_ps4_dir:
+                            if norm_d not in seen_paths:
+                                seen_paths.add(norm_d)
+                                roms.append({
+                                    "name": dname,
+                                    "title": re.sub(r"\s*\([^)]*\)", "", dname).strip(),
+                                    "path": full_d,
+                                    "dir": rdir_abs,
+                                    "size": 0,
+                                    "size_label": "Folder",
+                                    "is_folder": True,
+                                })
+                            continue
+                        kept_dirs.append(dname)
+                    dirnames[:] = kept_dirs
 
-                if os.path.isfile(full_p) and low.endswith(exts):
+                cue_stems = {os.path.splitext(f)[0].lower() for f in filenames if f.lower().endswith(".cue")}
+                for fname in sorted(filenames):
+                    low = fname.lower()
+                    if not low.endswith(exts):
+                        continue
+                    if low.endswith((".zip", ".7z")) and _SKIP_UTILITY_RE.search(fname):
+                        continue
                     if low.endswith(".bin") and any(low.startswith(st) for st in cue_stems):
+                        continue
+                    full_p = os.path.join(cur_root, fname)
+                    norm_p = os.path.normcase(os.path.abspath(full_p))
+                    if norm_p in seen_paths or not os.path.isfile(full_p):
                         continue
                     seen_paths.add(norm_p)
                     try:
@@ -167,35 +237,11 @@ def scan_multi_root_library(config: dict) -> dict:
                         "name": fname,
                         "title": re.sub(r"\s*\([^)]*\)", "", os.path.splitext(fname)[0]).strip(),
                         "path": full_p,
-                        "dir": rdir,
+                        "dir": rdir_abs,
                         "size": sz,
                         "size_label": fmt_size(sz),
                         "is_folder": False,
                     })
-                elif os.path.isdir(full_p) and low not in ("update", "dlc", "images", "videos", "manuals", "covers"):
-                    is_ps3_dir = os.path.isdir(os.path.join(full_p, "PS3_GAME"))
-                    is_360_dir = os.path.isfile(os.path.join(full_p, "default.xex"))
-                    is_wiiu_dir = os.path.isdir(os.path.join(full_p, "code"))
-                    is_ps4_dir = os.path.isfile(os.path.join(full_p, "eboot.bin"))
-                    if is_ps3_dir or is_360_dir or is_wiiu_dir or is_ps4_dir:
-                        seen_paths.add(norm_p)
-                        roms.append({
-                            "name": fname,
-                            "title": re.sub(r"\s*\([^)]*\)", "", fname).strip(),
-                            "path": full_p,
-                            "dir": rdir,
-                            "size": 0,
-                            "size_label": "Folder",
-                            "is_folder": True,
-                        })
-
-            for sub_name, target_list in (("update", updates), ("dlc", dlcs)):
-                sub_p = os.path.join(rdir, sub_name)
-                if os.path.isdir(sub_p):
-                    try:
-                        target_list.extend(os.listdir(sub_p))
-                    except OSError:
-                        pass
 
         total_roms += len(roms)
         result[sid] = {

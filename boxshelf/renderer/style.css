@@ -56,6 +56,10 @@ button:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radi
 .counter{font-size:14px;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:.06em}
 .counter b{font-weight:700}
 .mini{font-size:11px;color:var(--ink-dim);display:flex;gap:6px;align-items:center;padding:4px 8px;border-radius:999px;border:1px solid var(--line)}
+.neon-hud-btn{background:var(--glass);backdrop-filter:blur(10px);padding:5px 11px;font-weight:600;transition:color .18s,border-color .18s,background .18s}
+.neon-hud-btn:hover{color:var(--ink);border-color:rgba(255,255,255,.38);background:rgba(255,255,255,.12)}
+.neon-hud-btn.dl-active{color:#fff;border-color:var(--cross);background:rgba(134,168,255,.22)}
+.neon-hud-btn.upd-avail{color:#fff;border-color:var(--tri);background:rgba(63,208,182,.22)}
 
 /* 3D scene */
 #scene{position:absolute;inset:0;perspective:1800px;perspective-origin:50% 42%;transition:transform .6s cubic-bezier(.22,.9,.25,1),opacity .35s}

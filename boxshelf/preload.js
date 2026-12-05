@@ -266,3 +266,21 @@ contextBridge.exposeInMainWorld('boxshelf', {
   onManualJob: fn => { const h = (e, d) => fn(d); ipcRenderer.on('manual:job', h); return () => ipcRenderer.removeListener('manual:job', h); },
   onArtJob: fn => { const h = (e, d) => fn(d); ipcRenderer.on('art:job', h); return () => ipcRenderer.removeListener('art:job', h); }
 });
+
+contextBridge.exposeInMainWorld('neonHud', {
+  openOverlay: (view) => ipcRenderer.invoke('neon:openOverlay', view),
+  closeOverlay: () => ipcRenderer.invoke('neon:closeOverlay'),
+  checkUpdate: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (cb) => {
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('neon:updaterStatus', h);
+    return () => ipcRenderer.removeListener('neon:updaterStatus', h);
+  },
+  onDlBadge: (cb) => {
+    const h = (_e, d) => cb(d);
+    ipcRenderer.on('neon:dlBadge', h);
+    return () => ipcRenderer.removeListener('neon:dlBadge', h);
+  },
+});

@@ -29,7 +29,8 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'bsfile', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: false } }
 ]);
 
-const firstInstance = app.requestSingleInstanceLock();
+const ALLOW_MULTI = process.env.NEON_ALLOW_MULTI === '1';
+const firstInstance = ALLOW_MULTI ? true : app.requestSingleInstanceLock();
 if (!firstInstance) {
   app.quit();
 }
@@ -44,36 +45,46 @@ let boxshelfApi = null;
 let tray = null;
 let engineProc = null;
 let enginePort = 0;
-let activeMode = 'manager';
+let activeMode = 'boxshelf';
+let overlayOpen = false;
 let minimizeToTray = false;
 let isQuitting = false;
-const CHROME_H = 48;
+const CHROME_H = 0;
 
 function getTopOffset() {
-  if (!hostWin || hostWin.isDestroyed()) return CHROME_H;
-  return (activeMode === 'boxshelf' && hostWin.isFullScreen()) ? 0 : CHROME_H;
+  return 0;
 }
 
 function layoutViews() {
   if (!hostWin || hostWin.isDestroyed()) return;
   const b = hostWin.getContentBounds();
-  const top = getTopOffset();
-  const h = Math.max(100, b.height - top);
-  if (boxshelfApi && boxshelfApi.setTopOffset) boxshelfApi.setTopOffset(top);
-  if (managerView) managerView.setBounds({ x: 0, y: CHROME_H, width: b.width, height: Math.max(100, b.height - CHROME_H) });
-  if (boxshelfView) boxshelfView.setBounds({ x: 0, y: top, width: b.width, height: h });
+  if (boxshelfApi && boxshelfApi.setTopOffset) boxshelfApi.setTopOffset(0);
+  if (boxshelfView) boxshelfView.setBounds({ x: 0, y: 0, width: b.width, height: b.height });
+  if (managerView) managerView.setBounds({ x: 0, y: 0, width: b.width, height: b.height });
+}
+
+function openOverlay(viewName) {
+  overlayOpen = true;
+  activeMode = 'manager';
+  if (managerView) {
+    managerView.setVisible(true);
+    layoutViews();
+    if (viewName) managerView.webContents.send('neon:openView', String(viewName));
+    managerView.webContents.focus();
+  }
+}
+
+function closeOverlay() {
+  overlayOpen = false;
+  activeMode = 'boxshelf';
+  if (managerView) managerView.setVisible(false);
+  if (boxshelfView) boxshelfView.webContents.focus();
+  if (enginePort) syncFromEnginePort(enginePort, boxshelfApi);
 }
 
 function switchMode(mode) {
-  activeMode = mode === 'boxshelf' ? 'boxshelf' : 'manager';
-  if (managerView) managerView.setVisible(activeMode === 'manager');
-  if (boxshelfView) boxshelfView.setVisible(activeMode === 'boxshelf');
-  layoutViews();
-  if (hostWin && !hostWin.isDestroyed()) {
-    hostWin.webContents.send('neon:modeChanged', activeMode);
-    if (activeMode === 'boxshelf' && boxshelfView) boxshelfView.webContents.focus();
-    else if (managerView) managerView.webContents.focus();
-  }
+  if (mode === 'manager') openOverlay();
+  else closeOverlay();
 }
 
 function startPythonSidecar() {
@@ -136,6 +147,20 @@ function connectEngineEvents(port) {
       for (const block of parts) {
         if (block.includes('event: library_updated')) {
           syncFromEnginePort(port, boxshelfApi);
+        } else if (block.includes('event: rgg_dl_progress')) {
+          const dataLine = block.split('\n').find((l) => l.startsWith('data: '));
+          if (dataLine && boxshelfView && !boxshelfView.isDestroyed()) {
+            try {
+              const payload = JSON.parse(dataLine.slice(6));
+              const st = payload.stats || {};
+              boxshelfView.webContents.send('neon:dlBadge', {
+                running: Boolean(payload.running),
+                done: st.done || 0,
+                total: st.total || 0,
+                speed_bps: st.speed_bps || 0,
+              });
+            } catch {}
+          }
         }
       }
     });
@@ -148,12 +173,14 @@ function connectEngineEvents(port) {
 function createHostWindow() {
   const iconPath = path.join(__dirname, '..', 'assets', 'neon-retro.ico');
   hostWin = new BrowserWindow({
-    width: 1520,
-    height: 940,
-    minWidth: 1180,
-    minHeight: 740,
-    frame: false,
-    backgroundColor: '#000000',
+    width: 1540,
+    height: 920,
+    minWidth: 1120,
+    minHeight: 700,
+    frame: true,
+    autoHideMenuBar: true,
+    title: 'Neon Retro Manager',
+    backgroundColor: '#07070c',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload-chrome.js'),
@@ -162,19 +189,8 @@ function createHostWindow() {
       sandbox: true,
     },
   });
-
-  hostWin.loadFile(path.join(__dirname, 'chrome.html'));
-
-  managerView = new WebContentsView({
-    webPreferences: {
-      preload: path.join(__dirname, 'preload-neon.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  hostWin.contentView.addChildView(managerView);
-  managerView.webContents.loadURL(`http://127.0.0.1:${enginePort}/index.html`);
+  hostWin.setMenuBarVisibility(false);
+  hostWin.loadURL('data:text/html,<style>html,body{margin:0;background:%2307070c}</style>');
 
   boxshelfView = new WebContentsView({
     webPreferences: {
@@ -185,29 +201,43 @@ function createHostWindow() {
     },
   });
   hostWin.contentView.addChildView(boxshelfView);
-  boxshelfView.setVisible(false);
+  boxshelfView.setVisible(true);
 
   boxshelfApi = boxshelfAdapter.initEmbeddedBoxshelf({
     hostWindow: hostWin,
     shelfView: boxshelfView,
     appRoot: APP_ROOT,
-    topOffset: CHROME_H,
+    topOffset: 0,
   });
 
-  // Wire Ctrl+B & F11 shortcuts across chrome and child views
-  for (const wc of [hostWin.webContents, managerView.webContents, boxshelfView.webContents]) {
+  managerView = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-neon.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  managerView.setBackgroundColor('#00000000');
+  hostWin.contentView.addChildView(managerView);
+  managerView.setVisible(false);
+  managerView.webContents.loadURL(`http://127.0.0.1:${enginePort}/index.html`);
+
+  // Wire Ctrl+B / Ctrl+D / Ctrl+K / F11 shortcuts across chrome and child views
+  for (const wc of [hostWin.webContents, boxshelfView.webContents, managerView.webContents]) {
     wc.on('before-input-event', (e, input) => {
       if (input.type !== 'keyDown') return;
-      if ((input.control || input.meta) && input.key.toLowerCase() === 'b') {
+      if ((input.control || input.meta) && (input.key.toLowerCase() === 'b' || input.key.toLowerCase() === 'd')) {
         e.preventDefault();
-        switchMode(activeMode === 'manager' ? 'boxshelf' : 'manager');
+        if (overlayOpen) closeOverlay();
+        else openOverlay();
       } else if (input.key === 'F11') {
         e.preventDefault();
         hostWin.setFullScreen(!hostWin.isFullScreen());
       } else if ((input.control || input.meta) && input.key.toLowerCase() === 'k') {
-        if (activeMode === 'manager' && managerView) {
-          managerView.webContents.send('neon:openCmdPalette');
-        }
+        e.preventDefault();
+        openOverlay();
+        if (managerView) managerView.webContents.send('neon:openCmdPalette');
       }
     });
   }
@@ -264,8 +294,10 @@ function shutdownApp() {
 }
 
 ipcMain.handle('neon:switchMode', (_e, mode) => { switchMode(mode); return { ok: true, mode: activeMode }; });
+ipcMain.handle('neon:openOverlay', (_e, view) => { openOverlay(view); return { ok: true }; });
+ipcMain.handle('neon:closeOverlay', () => { closeOverlay(); return { ok: true }; });
 ipcMain.handle('neon:cmdPalette', () => {
-  if (activeMode !== 'manager') switchMode('manager');
+  openOverlay();
   if (managerView) managerView.webContents.send('neon:openCmdPalette');
   return { ok: true };
 });
@@ -318,8 +350,11 @@ let _autoUpdater = null;
 let _latestReleaseUrl = 'https://github.com/astonat/neon-retro-manager/releases/latest';
 
 function sendUpdaterStatus(payload) {
-  if (hostWin && !hostWin.isDestroyed()) {
-    hostWin.webContents.send('neon:updaterStatus', payload);
+  if (boxshelfView && !boxshelfView.isDestroyed()) {
+    boxshelfView.webContents.send('neon:updaterStatus', payload);
+  }
+  if (managerView && !managerView.isDestroyed()) {
+    managerView.webContents.send('neon:updaterStatus', payload);
   }
 }
 

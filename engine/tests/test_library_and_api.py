@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from engine.library_manager import (
     FolderOrganizer,
     classify_rom_file,
+    get_system_rom_dirs,
     scan_multi_root_library,
 )
 from engine.emu_config import (
@@ -109,6 +110,48 @@ class TestLibraryAndEmu(unittest.TestCase):
             eb.emit("rgg_dl_progress", {"i": i})
         self.assertIn(q, eb.clients)
         self.assertEqual(q.qsize(), 500)
+
+    def test_recursive_ps2_subfolders_and_boxshelf_sync(self):
+        with tempfile.TemporaryDirectory() as td:
+            ps2 = os.path.join(td, "PS2")
+            g1 = os.path.join(ps2, "007 - Agent Under Fire (USA)")
+            g2 = os.path.join(ps2, "Ape Escape 2 (USA)")
+            covers = os.path.join(ps2, "covers")
+            th = os.path.join(ps2, "thread_26")
+            os.makedirs(g1)
+            os.makedirs(g2)
+            os.makedirs(covers)
+            os.makedirs(th)
+            with open(os.path.join(g1, "007 - Agent Under Fire (USA).iso"), "wb") as f:
+                f.write(b"ISO1")
+            with open(os.path.join(g2, "Ape Escape 2 (USA).iso"), "wb") as f:
+                f.write(b"ISO2")
+            with open(os.path.join(ps2, "ps2-bios-usa.zip"), "wb") as f:
+                f.write(b"BIOS")
+            with open(os.path.join(ps2, "pscoverdl.1.1.zip"), "wb") as f:
+                f.write(b"UTIL")
+            with open(os.path.join(th, "partial.iso"), "wb") as f:
+                f.write(b"TMP")
+
+            bs_dir = os.path.join(td, "data", "boxshelf")
+            os.makedirs(bs_dir)
+            with open(os.path.join(bs_dir, "config.json"), "w", encoding="utf-8") as f:
+                json.dump({"systems": {"ps2": {"romDirs": [ps2]}}}, f)
+
+            old_env = os.environ.get("NEON_DATA_DIR")
+            os.environ["NEON_DATA_DIR"] = os.path.join(td, "data")
+            try:
+                cfg = {"retrobat_root": "", "extra_rom_roots": [], "custom_console_paths": {}}
+                dirs = get_system_rom_dirs(cfg, "ps2")
+                self.assertIn(ps2, dirs)
+                res = scan_multi_root_library(cfg)
+                names = [r["name"] for r in res["systems"]["ps2"]["roms"]]
+                self.assertEqual(names, ["007 - Agent Under Fire (USA).iso", "Ape Escape 2 (USA).iso"])
+            finally:
+                if old_env is None:
+                    os.environ.pop("NEON_DATA_DIR", None)
+                else:
+                    os.environ["NEON_DATA_DIR"] = old_env
 
 
 if __name__ == "__main__":

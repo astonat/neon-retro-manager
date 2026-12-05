@@ -84,7 +84,13 @@ function switchView(v) {
 }
 
 function openBoxshelfView() {
-    if (window.neon && window.neon.switchMode) {
+    closeNeonOverlay();
+}
+
+function closeNeonOverlay() {
+    if (window.neon && window.neon.closeOverlay) {
+        window.neon.closeOverlay();
+    } else if (window.neon && window.neon.switchMode) {
         window.neon.switchMode("boxshelf");
     } else {
         showToast("Boxshelf 3D view is available in the Electron desktop window.");
@@ -1300,12 +1306,26 @@ function cmdKey(e) {
     else if (e.key === "Escape") closeCmd();
 }
 
+document.addEventListener("click", (e) => {
+    if (e.target === document.body) closeNeonOverlay();
+});
+
 document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmd(); }
-    else if (e.key === "Escape") { closeCmd(); closeCfgModal(); closeGroupSaveModal(); }
+    else if (e.key === "Escape") {
+        const anyModal = document.querySelector(".modal-backdrop.open");
+        if (anyModal) { closeCmd(); closeCfgModal(); closeGroupSaveModal(); }
+        else closeNeonOverlay();
+    }
 });
 if (window.neon && window.neon.onOpenCommandPalette) {
     window.neon.onOpenCommandPalette(() => openCmd());
+}
+if (window.neon && window.neon.onOpenView) {
+    window.neon.onOpenView((v) => {
+        if (v) switchView(v);
+        loadState(false);
+    });
 }
 
 document.addEventListener("DOMContentLoaded", () => {

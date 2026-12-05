@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' bsfile: data: blob: https://archive.org https://*.archive.org https://media.retroachievements.org https://images.launchbox-app.com https://shared.cloudflare.steamstatic.com https://cdn.cloudflare.steamstatic.com https://shared.akamai.steamstatic.com https://cdn.akamai.steamstatic.com https://shared.fastly.steamstatic.com; media-src 'self' bsfile: blob:; connect-src 'self' bsfile: blob:">
-<title>Boxshelf</title>
+<title>Neon Retro Manager</title>
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="setup.css">
@@ -21,7 +21,7 @@
 <script src="splash.js"></script>
 </head>
 <body>
-<div id="splash" aria-hidden="true"><div class="sp-word">BOXSHELF</div><div class="sp-line"></div></div>
+<div id="splash" aria-hidden="true"><div class="sp-word">NEON RETRO</div><div class="sp-line"></div></div>
 <script src="splash-start.js"></script>
 <div id="app">
   <div class="bg-layer on" id="bgA"><div class="tint"></div><img alt=""></div>
@@ -56,6 +56,10 @@
       </div>
       <div class="counter" id="counter"></div><div class="ra-pts" id="raPts" hidden></div>
       <div class="hud-buttons">
+        <button class="mini keep neon-hud-btn" id="neonGetRomsBtn" type="button" title="Download ROMs (Ctrl+D)">Get ROMs</button>
+        <button class="mini keep neon-hud-btn" id="neonOrgBtn" type="button" title="Organize Folders &amp; Emulators">Organize</button>
+        <button class="mini keep neon-hud-btn" id="neonFtpBtn" type="button" title="Console FTP Transfer">FTP</button>
+        <button class="mini keep neon-hud-btn" id="neonUpdBtn" type="button" title="Check GitHub for updates">Updates</button>
         <button class="mini keep find-btn" id="findBtn" type="button" title="Find a game (/)" aria-label="Find a game"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
         <button class="mini keep menu-btn" id="menuBtn" type="button" aria-haspopup="menu"><span class="mb-glyph" id="menuGlyph"></span>Menu</button>
         <button class="mini keep" id="sortBtn" type="button" hidden>Sort</button>
@@ -289,5 +293,6 @@
 <script src="achgroup.js"></script>
 <script src="app.js"></script>
 <script src="tour.js"></script>
+<script src="neon-hud.js"></script>
 </body>
 </html>
