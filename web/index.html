@@ -45,7 +45,7 @@
                     <span>🗂️</span> Folder Organizer
                 </button>
                 <button class="nav-item" data-view="ftp" onclick="switchView('ftp')">
-                    <span>📡</span> Console FTP
+                    <span>📡</span> FTP &amp; Android ADB
                 </button>
 
                 <div class="nav-section-label">System &amp; Suite</div>
@@ -493,23 +493,28 @@
             <section id="view-ftp" class="view-pane">
                 <div class="pane-header">
                     <div>
-                        <div class="pane-title">Console FTP — ROM &amp; Package Transfer</div>
-                        <div class="pane-subtitle">Push ISOs, PKGs, VPKs, CIAs, and XEXs to jailbroken PS3, PS4, PS Vita, Switch, Xbox 360, Wii U &amp; 3DS</div>
+                        <div class="pane-title">Console FTP &amp; Android ADB — ROM Transfer</div>
+                        <div class="pane-subtitle">Push ROMs, ISOs, APKs &amp; PKGs to jailbroken consoles (FTP) or Android phones &amp; handhelds (Wi-Fi FTP / USB ADB)</div>
                     </div>
-                    <div style="display:flex;gap:8px;">
-                        <button class="icon-btn" onclick="saveFtpProfile()">💾 Save Console</button>
-                        <button class="icon-btn danger" onclick="deleteFtpProfile()">🗑️</button>
-                        <button class="icon-btn primary" onclick="ftpConnect()">📡 Connect</button>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <select id="transfer-mode-select" class="glass-select" onchange="setTransferMode(this.value)">
+                            <option value="ftp">📡 Console / Android FTP</option>
+                            <option value="adb">📱 Android USB (ADB)</option>
+                        </select>
+                        <button class="icon-btn ftp-only" onclick="saveFtpProfile()">💾 Save Console</button>
+                        <button class="icon-btn danger ftp-only" onclick="deleteFtpProfile()">🗑️</button>
+                        <button class="icon-btn primary ftp-only" onclick="ftpConnect()">📡 Connect</button>
+                        <button class="icon-btn primary adb-only" style="display:none;" onclick="adbRefreshDevices()">🔄 Scan Android Devices</button>
                     </div>
                 </div>
 
-                <div class="glass-card" style="margin-bottom:14px;">
+                <div class="glass-card ftp-only" id="ftp-conn-card" style="margin-bottom:14px;">
                     <div style="display:grid;grid-template-columns:180px 210px 1fr 85px 120px 120px;gap:8px;align-items:center;margin-bottom:10px;">
                         <select id="ftp-profile-select" class="glass-select" style="max-width:none;" onchange="onSelectFtpProfile(this.value)">
                             <option value="">Saved Consoles...</option>
                         </select>
                         <select id="ftp-preset-select" class="glass-select" style="max-width:none;" onchange="onFtpPresetChange(this.value)"></select>
-                        <input type="text" id="ftp-host" class="glass-input mono" placeholder="Console IP (e.g. 192.168.1.50)" />
+                        <input type="text" id="ftp-host" class="glass-input mono" placeholder="Console / Phone IP (e.g. 192.168.1.50)" />
                         <input type="number" id="ftp-port" class="glass-input mono" value="21" />
                         <input type="text" id="ftp-user" class="glass-input" value="anonymous" placeholder="User" />
                         <input type="password" id="ftp-pass" class="glass-input" placeholder="Password" />
@@ -517,12 +522,22 @@
                     <div id="ftp-quick-paths" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
                 </div>
 
+                <div class="glass-card adb-only" id="adb-conn-card" style="display:none;margin-bottom:14px;">
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+                        <select id="adb-device-select" class="glass-select" style="min-width:260px;flex:1;" onchange="adbConnectSelected()">
+                            <option value="">Click Scan Android Devices...</option>
+                        </select>
+                        <span id="adb-status-badge" class="pill">ADB: Checking...</span>
+                    </div>
+                    <div id="adb-quick-paths" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+                </div>
+
                 <div id="ftp-transfer-card" class="glass-card" style="display:none;margin-bottom:14px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                         <span id="ftp-tx-label" class="mono" style="font-size:12px;">Transferring...</span>
                         <div style="display:flex;gap:8px;align-items:center;">
                             <span id="ftp-tx-speed" class="pill solid">0 MB/s</span>
-                            <button class="icon-btn sm danger" onclick="apiPost('/api/ftp/cancel')">Cancel</button>
+                            <button class="icon-btn sm danger" onclick="cancelActiveTransfer()">Cancel</button>
                         </div>
                     </div>
                     <div class="mini-progress-track"><div class="mini-progress-fill" id="ftp-tx-bar"></div></div>

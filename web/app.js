@@ -374,7 +374,13 @@ async function confirmSaveNameModal() {
     if (_saveModalMode === "ftp_mkdir") {
         const cur = (document.getElementById("ftp-remote-path").value || "/").replace(/\/+$/, "");
         const target = (cur === "/" ? "" : cur) + "/" + name.replace(/^\/+/, "");
-        const res = await apiPost("/api/ftp/mkdir", { ..._ftpConnPayload(), remote_path: target });
+        let res;
+        if (_transferMode === "adb") {
+            const serial = document.getElementById("adb-device-select").value;
+            res = await apiPost("/api/adb/mkdir", { serial, path: target });
+        } else {
+            res = await apiPost("/api/ftp/mkdir", { ..._ftpConnPayload(), remote_path: target });
+        }
         if (res.ok) {
             closeGroupSaveModal();
             showToast(`Created folder "${name}"`);
@@ -1035,6 +1041,54 @@ async function undoLastOrganize() {
    7B. CONSOLE FTP (JAILBROKEN CONSOLES)
    ========================================================================== */
 let _ftpInited = false;
+let _transferMode = "ftp";
+function setTransferMode(mode) {
+    _transferMode = mode === "adb" ? "adb" : "ftp";
+    document.querySelectorAll("#view-ftp .ftp-only").forEach(el => el.style.display = _transferMode === "ftp" ? "" : "none");
+    document.querySelectorAll("#view-ftp .adb-only").forEach(el => el.style.display = _transferMode === "adb" ? "" : "none");
+    if (_transferMode === "adb") {
+        document.getElementById("ftp-remote-path").value = "/sdcard/ROMs";
+        document.getElementById("ftp-target-dir-lbl").textContent = "/sdcard/ROMs";
+        adbRefreshDevices();
+    } else {
+        const cur = document.getElementById("ftp-preset-select").value;
+        if (cur) onFtpPresetChange(cur);
+    }
+}
+async function adbRefreshDevices() {
+    const badge = document.getElementById("adb-status-badge");
+    const sel = document.getElementById("adb-device-select");
+    const qBox = document.getElementById("adb-quick-paths");
+    if (badge) badge.textContent = "ADB: Scanning...";
+    const res = await apiGet("/api/adb/devices");
+    if (!res || !res.ok) { if (badge) badge.textContent = "ADB: Error"; return; }
+    if (!res.adb_path) {
+        if (badge) badge.textContent = "adb.exe missing (place in data/adb/)";
+        if (sel) sel.innerHTML = `<option value="">adb.exe not found</option>`;
+        return;
+    }
+    const devs = res.devices || [];
+    if (badge) badge.textContent = `ADB Ready (${devs.length} device${devs.length === 1 ? "" : "s"})`;
+    if (sel) {
+        sel.innerHTML = devs.length
+            ? devs.map(d => `<option value="${esc(d.serial)}">${esc(d.model)} (${esc(d.serial)} — ${esc(d.state)})</option>`).join("")
+            : `<option value="">No USB/Wi-Fi ADB devices found (enable USB Debugging)</option>`;
+    }
+    if (qBox && Array.isArray(res.paths)) {
+        qBox.innerHTML = res.paths.map(p => `<button class="chip-toggle" onclick="ftpListDir('${esc(p)}')">${esc(p)}</button>`).join("");
+    }
+    if (devs.length && devs[0].state === "device") {
+        ftpListDir(document.getElementById("ftp-remote-path").value || "/sdcard/ROMs");
+    }
+}
+function adbConnectSelected() {
+    const serial = document.getElementById("adb-device-select").value;
+    if (serial) ftpListDir(document.getElementById("ftp-remote-path").value || "/sdcard/ROMs");
+}
+async function cancelActiveTransfer() {
+    await apiPost(_transferMode === "adb" ? "/api/adb/cancel" : "/api/ftp/cancel");
+}
+
 function renderFtpView(sync = false) {
     populateFtpSelectors();
     if (!_ftpInited && sync) {
@@ -1139,10 +1193,17 @@ function ftpUpDir() {
 }
 
 async function ftpListDir(remotePath) {
-    const conn = _ftpConnPayload();
-    if (!conn.host) return showToast("Enter console IP address first.");
-    const res = await apiPost("/api/ftp/list", { ...conn, remote_path: remotePath });
-    if (!res.ok) return showToast(res.error || "FTP connection failed", 5000);
+    let res;
+    if (_transferMode === "adb") {
+        const serial = document.getElementById("adb-device-select").value;
+        if (!serial) return showToast("Connect an Android device with USB Debugging first.");
+        res = await apiPost("/api/adb/list", { serial, path: remotePath || "/sdcard/ROMs" });
+    } else {
+        const conn = _ftpConnPayload();
+        if (!conn.host) return showToast("Enter console IP address first.");
+        res = await apiPost("/api/ftp/list", { ...conn, remote_path: remotePath });
+    }
+    if (!res.ok) return showToast(res.error || "Browse failed", 5000);
     const cwd = (res.cwd || remotePath || "/").replace(/\/+$/, "") || "/";
     document.getElementById("ftp-remote-path").value = cwd;
     document.getElementById("ftp-target-dir-lbl").textContent = cwd;
@@ -1209,9 +1270,15 @@ async function ftpPickAndUploadFolder() {
 }
 
 async function ftpUploadLocalPaths(localPaths) {
-    const conn = _ftpConnPayload();
     const remoteDir = document.getElementById("ftp-remote-path").value || "/";
-    const res = await apiPost("/api/ftp/upload", { ...conn, local_paths: localPaths, remote_dir: remoteDir });
+    let res;
+    if (_transferMode === "adb") {
+        const serial = document.getElementById("adb-device-select").value;
+        res = await apiPost("/api/adb/push", { serial, local_paths: localPaths, remote_dir: remoteDir });
+    } else {
+        const conn = _ftpConnPayload();
+        res = await apiPost("/api/ftp/upload", { ...conn, local_paths: localPaths, remote_dir: remoteDir });
+    }
     if (!res.ok) showToast(res.error || "Upload failed");
 }
 
@@ -1219,14 +1286,26 @@ async function ftpPullFile(remoteFile, size) {
     if (!window.neon || !window.neon.pickFolder) return showToast("Requires Electron desktop shell");
     const dest = await window.neon.pickFolder("");
     if (!dest || !dest.ok || !dest.path) return;
-    const conn = _ftpConnPayload();
-    const res = await apiPost("/api/ftp/download", { ...conn, remote_file: remoteFile, local_dir: dest.path, size });
+    let res;
+    if (_transferMode === "adb") {
+        const serial = document.getElementById("adb-device-select").value;
+        res = await apiPost("/api/adb/pull", { serial, remote_file: remoteFile, local_dir: dest.path, size });
+    } else {
+        const conn = _ftpConnPayload();
+        res = await apiPost("/api/ftp/download", { ...conn, remote_file: remoteFile, local_dir: dest.path, size });
+    }
     if (!res.ok) showToast(res.error || "Download failed");
 }
 
 async function ftpDeleteRemote(remotePath, isDir) {
-    const conn = _ftpConnPayload();
-    const res = await apiPost("/api/ftp/delete", { ...conn, remote_path: remotePath, is_dir: isDir });
+    let res;
+    if (_transferMode === "adb") {
+        const serial = document.getElementById("adb-device-select").value;
+        res = await apiPost("/api/adb/delete", { serial, path: remotePath });
+    } else {
+        const conn = _ftpConnPayload();
+        res = await apiPost("/api/ftp/delete", { ...conn, remote_path: remotePath, is_dir: isDir });
+    }
     if (res.ok) ftpRefreshDir();
     else showToast(res.error || "Delete failed");
 }

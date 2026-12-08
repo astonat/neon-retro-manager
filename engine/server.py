@@ -31,7 +31,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from engine.rgg_controller import RggSession
-from engine.ftp_manager import CONSOLE_FTP_PRESETS, FtpManager
+from engine.ftp_manager import ANDROID_ADB_PATHS, AdbManager, CONSOLE_FTP_PRESETS, FtpManager
 from engine.library_manager import (
     SYSTEM_CATALOG,
     FolderOrganizer,
@@ -173,6 +173,7 @@ neon_config = load_neon_config()
 library_cache = scan_multi_root_library(neon_config)
 organizer = FolderOrganizer(ORGANIZER_HISTORY_FILE)
 ftp_mgr = FtpManager(os.path.join(DATA_DIR, "ftp_profiles.json"), emit_cb=event_bus.emit)
+adb_mgr = AdbManager(emit_cb=event_bus.emit)
 
 
 def _post_download_hook(dest_path: str, progress_cb=None):
@@ -348,6 +349,9 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
                 "myrient": core.MYRIENT_PRESETS,
                 "vimm_systems": core.VIMM_SYSTEMS,
             })
+        if parsed.path == "/api/adb/devices":
+            res = adb_mgr.list_devices()
+            return self._send_json({"ok": True, **res, "paths": ANDROID_ADB_PATHS, "active_job": adb_mgr.active_job})
         if parsed.path == "/api/boxshelf/sync_map":
             return self._send_json(build_boxshelf_sync_map(neon_config))
         if parsed.path == "/api/cover":
@@ -621,6 +625,24 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
             if path == "/api/ftp/profile/delete":
                 profs = ftp_mgr.delete_profile(body.get("name", ""))
                 return self._send_json({"ok": True, "profiles": profs})
+            if path == "/api/adb/list":
+                res = adb_mgr.list_dir(body.get("serial", ""), body.get("path", "/sdcard/ROMs"))
+                return self._send_json({"ok": True, **res})
+            if path == "/api/adb/mkdir":
+                adb_mgr.mkdir(body.get("serial", ""), body.get("path", ""))
+                return self._send_json({"ok": True})
+            if path == "/api/adb/delete":
+                adb_mgr.delete(body.get("serial", ""), body.get("path", ""))
+                return self._send_json({"ok": True})
+            if path == "/api/adb/push":
+                jid = adb_mgr.push_files(body.get("serial", ""), body.get("local_paths", []), body.get("remote_dir", "/sdcard/ROMs"))
+                return self._send_json({"ok": True, "job_id": jid})
+            if path == "/api/adb/pull":
+                jid = adb_mgr.pull_file(body.get("serial", ""), body.get("remote_file", ""), body.get("local_dir", ""), int(body.get("size", 0)))
+                return self._send_json({"ok": True, "job_id": jid})
+            if path == "/api/adb/cancel":
+                adb_mgr.cancel_transfer()
+                return self._send_json({"ok": True})
             if path == "/api/logs/open":
                 if os.path.exists(LOG_FILE) and sys.platform == "win32":
                     subprocess.Popen(["notepad.exe", LOG_FILE], creationflags=0)

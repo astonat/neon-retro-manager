@@ -222,6 +222,27 @@ class TestRggCore(unittest.TestCase):
         self.assertTrue(core.is_vimm_url("https://vimm.net/vault/12345"))
         self.assertFalse(core.is_vimm_url("https://archive.org/download/test/"))
 
+    def test_android_ftp_and_adb_parsers(self):
+        from engine.ftp_manager import CONSOLE_FTP_PRESETS, AdbManager
+        self.assertIn("Android Phone (Wi-Fi FTP / Solid / MiXplorer)", CONSOLE_FTP_PRESETS)
+        self.assertIn("Android Handheld (Retroid / Odin / Handheld FTP)", CONSOLE_FTP_PRESETS)
+        devs = AdbManager.parse_devices_output(
+            "List of devices attached\n"
+            "RFCW1234567\tdevice product:dm1q model:SM_S911U1 device:dm1q transport_id:1\n"
+        )
+        self.assertEqual(len(devs), 1)
+        self.assertEqual(devs[0]["serial"], "RFCW1234567")
+        self.assertEqual(devs[0]["model"], "SM S911U1")
+        entries = AdbManager.parse_ls_output(
+            "total 16\n"
+            "drwxrwx--x 2 root sdcard_rw 4096 2026-12-01 10:00 PS2\n"
+            "-rw-rw---- 1 root sdcard_rw 1048576 2026-12-01 10:01 Game.iso\n"
+        )
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(entries[0]["is_dir"])
+        self.assertEqual(entries[0]["name"], "PS2")
+        self.assertEqual(entries[1]["size"], 1048576)
+
 
 if __name__ == "__main__":
     unittest.main()
