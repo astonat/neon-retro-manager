@@ -278,6 +278,7 @@ function connectSSE() {
         const d = JSON.parse(e.data);
         state.rgg.dl_running = d.running;
         if (d.paused !== undefined) state.rgg.dl_paused = d.paused;
+        if (d.phase !== undefined) state.rgg.dl_phase = d.phase;
         if (d.slots) state.rgg.dl_slots = d.slots;
         if (d.stats) state.rgg.dl_stats = d.stats;
         updateTelemetry();
@@ -798,8 +799,9 @@ function renderDownloadsView() {
     const slots = Object.entries(state.rgg.dl_slots || {});
     const box = document.getElementById("dl-slots-container");
     if (!slots.length) {
-        box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-muted);padding:32px;">
-            ${running ? "Preparing download queue &amp; connecting to peers..." : "No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>."}
+        const phaseTxt = state.rgg.dl_phase || "Preparing download queue &amp; connecting to peers...";
+        box.innerHTML = `<div class="glass-card" style="text-align:center;color:var(--text-secondary);padding:28px;">
+            ${running ? `<div style="margin-bottom:8px;font-weight:600;">${esc(phaseTxt)}</div><div class="mini-progress-track" style="max-width:360px;margin:0 auto;"><div class="mini-progress-fill indet"></div></div>` : "No active download slots. Select games in <b>Selection &amp; 1G1R</b> and click <b>▶ Start Download</b>."}
         </div>`;
         return;
     }
@@ -1633,8 +1635,10 @@ function renderJobDock() {
         const activeSlot = slots.find(s => s.status && s.status !== "Done" && s.status !== "Error") || slots[0];
         const pct = activeSlot
             ? (typeof activeSlot.pct === "number" ? Math.round(activeSlot.pct) : (activeSlot.total > 0 ? Math.round((activeSlot.downloaded / activeSlot.total) * 100) : 0))
-            : (st.total ? Math.round(((st.done || 0) / st.total) * 100) : 0);
-        const label = activeSlot ? `${activeSlot.status}: ${activeSlot.filename}` : `Downloading ${st.done || 0}/${st.total || 0}`;
+            : (state.rgg.dl_phase ? null : (st.total ? Math.round(((st.done || 0) / st.total) * 100) : 0));
+        const label = activeSlot
+            ? `${activeSlot.status}: ${activeSlot.filename}`
+            : (state.rgg.dl_phase || `Downloading ${st.done || 0}/${st.total || 0}`);
         items.push({ label, pct, sub: `${st.done || 0}/${st.total || 0}`, view: "downloads" });
     }
     if (state.rgg && state.rgg.analyzing) {
@@ -1658,7 +1662,7 @@ function renderJobDock() {
     dock.classList.add("open");
     dock.onclick = () => switchView(items[0].view);
     dock.innerHTML = `
-        <div class="job-dock-head"><span>⚡ ACTIVE JOBS (${items.length})</span><span style="opacity:0.7;">Click to view</span></div>
+        <div class="job-dock-head"><span>Active Jobs (${items.length})</span><span style="opacity:0.65;">Open</span></div>
         ${items.map(it => `
             <div class="job-dock-row">
                 <div class="job-dock-label">

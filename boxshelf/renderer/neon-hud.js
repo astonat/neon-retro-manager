@@ -51,21 +51,22 @@
     .neon-upd-btn.primary:hover { filter: brightness(1.08); }
 
     #neon-job-dock {
-      position: fixed; right: 16px; bottom: 16px; z-index: 99980;
-      width: 310px; max-width: calc(100vw - 32px);
+      position: fixed; right: 0; bottom: 0; z-index: 99980;
+      width: 340px; max-width: 100vw;
       display: none; flex-direction: column; gap: 8px;
-      padding: 12px 14px; border-radius: 12px;
-      background: rgba(10, 12, 20, 0.92);
-      border: 1px solid rgba(0, 240, 255, 0.28);
-      backdrop-filter: blur(12px);
-      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+      padding: 10px 14px; border-radius: 10px 0 0 0;
+      background: rgba(11, 12, 16, 0.94);
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(14px);
+      box-shadow: -6px -6px 28px rgba(0, 0, 0, 0.6);
       color: #f8fafc; cursor: pointer;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     }
     #neon-job-dock.open { display: flex; }
     .neon-job-head {
       display: flex; align-items: center; justify-content: space-between;
-      font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: #00f0ff;
+      font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #94a3b8;
     }
     .neon-job-row { display: flex; flex-direction: column; gap: 4px; }
     .neon-job-label {
@@ -75,20 +76,20 @@
     .neon-job-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .neon-job-pct { font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8; flex-shrink: 0; }
     .neon-job-track {
-      height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden;
+      height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden;
     }
     .neon-job-fill {
       height: 100%; border-radius: 999px;
-      background: linear-gradient(90deg, #00f0ff, #8b5cf6);
+      background: #f8fafc;
       transition: width 0.2s ease;
     }
     .neon-job-fill.indet {
-      width: 45% !important;
+      width: 40% !important;
       animation: neonJobSlide 1.2s infinite ease-in-out;
     }
     @keyframes neonJobSlide {
       0% { transform: translateX(-100%); }
-      100% { transform: translateX(240%); }
+      100% { transform: translateX(260%); }
     }
   `;
   document.head.appendChild(styleEl);
@@ -205,10 +206,14 @@
     if (activeJobs.download && activeJobs.download.running) {
       const d = activeJobs.download;
       const st = d.stats || {};
-      const slots = Array.isArray(d.slots) ? d.slots : [];
+      const slots = Array.isArray(d.slots) ? d.slots : Object.values(d.slots || {});
       const activeSlot = slots.find((s) => s.status && s.status !== 'Done' && s.status !== 'Error') || slots[0];
-      const phase = activeSlot ? `${activeSlot.status}: ${activeSlot.filename}` : `Downloading ${st.done || 0}/${st.total || 0}`;
-      const pct = activeSlot ? Math.round(activeSlot.pct || 0) : (st.total ? Math.round(((st.done || 0) / st.total) * 100) : 0);
+      const phase = activeSlot
+        ? `${activeSlot.status}: ${activeSlot.filename}`
+        : (d.phase || `Downloading ${st.done || 0}/${st.total || 0}`);
+      const pct = activeSlot
+        ? (typeof activeSlot.pct === 'number' ? Math.round(activeSlot.pct) : (activeSlot.total > 0 ? Math.round((activeSlot.downloaded / activeSlot.total) * 100) : 0))
+        : (d.phase ? null : (st.total ? Math.round(((st.done || 0) / st.total) * 100) : 0));
       items.push({ label: phase, pct, sub: `${st.done || 0}/${st.total || 0}`, view: 'downloads' });
     }
     if (activeJobs.analyze && activeJobs.analyze.analyzing) {
@@ -234,8 +239,8 @@
     jobDock.classList.add('open');
     jobDock.innerHTML = `
       <div class="neon-job-head">
-        <span>⚡ ACTIVE JOBS (${items.length})</span>
-        <span style="opacity:0.7;">Click to open</span>
+        <span>Active Jobs (${items.length})</span>
+        <span style="opacity:0.65;">Open</span>
       </div>
       ${items.map((it) => `
         <div class="neon-job-row">

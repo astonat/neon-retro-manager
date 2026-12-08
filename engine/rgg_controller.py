@@ -175,6 +175,7 @@ class RggSession:
         self.dl_pause_event.set()
         self.dl_stop_event = threading.Event()
         self.dl_slots = {}
+        self.dl_phase = ""
         self.dl_stats = {
             "total": 0, "done": 0, "skipped": 0, "failed": 0,
             "bytes_done": 0, "total_bytes": 0, "speed_bps": 0, "eta_s": 0, "issues": [],
@@ -249,6 +250,7 @@ class RggSession:
                 "dl_running": self.dl_running,
                 "dl_paused": self.dl_paused,
                 "dl_slots": dict(self.dl_slots),
+                "dl_phase": self.dl_phase,
                 "dl_stats": dict(self.dl_stats),
                 "ra_systems": list(core.RA_SYSTEM_DISPLAY),
                 "aria2_available": bool(core.find_aria2c()),
@@ -1024,10 +1026,16 @@ class RggSession:
             payload = {
                 "running": self.dl_running,
                 "paused": self.dl_paused,
+                "phase": self.dl_phase,
                 "slots": copy.deepcopy(self.dl_slots) if hasattr(self, "dl_slots") else {},
                 "stats": dict(self.dl_stats),
             }
         self.emit("rgg_dl_progress", payload)
+
+    def _set_dl_phase(self, text: str):
+        with self.lock:
+            self.dl_phase = text
+        self._emit_dl_progress(force=True)
 
     def start_download(self, dest_override: str = None):
         if self.dl_running:
@@ -1046,6 +1054,7 @@ class RggSession:
         self.dl_paused = False
         self.dl_running = True
         self.dl_slots = {}
+        self.dl_phase = "Starting download engine..."
         self._completed_bytes = 0
         self._dl_start_time = time.time()
         self._last_dl_emit = 0.0
@@ -1084,6 +1093,7 @@ class RggSession:
                 self.dl_running = False
                 self.dl_paused = False
                 self.dl_slots = {}
+                self.dl_phase = ""
             self._emit_dl_progress(force=True)
 
     def toggle_pause(self):
@@ -1133,12 +1143,15 @@ class RggSession:
 
         all_hashes = {}
         if verify_mode in ("Size", "Hash"):
-            for bu in http_urls:
-                if "archive.org" in bu.lower():
-                    try:
-                        all_hashes.update(core.fetch_file_hashes(bu, headers))
-                    except Exception:
-                        pass
+            arch_urls = [bu for bu in http_urls if "archive.org" in bu.lower()]
+            if arch_urls:
+                self._set_dl_phase("Fetching Archive.org file hashes...")
+            for bu in arch_urls:
+                try:
+                    all_hashes.update(core.fetch_file_hashes(bu, headers))
+                except Exception:
+                    pass
+        self._set_dl_phase(f"Starting {len(items)} direct HTTP download(s)...")
 
         q_items = _queue.Queue()
         for it in items:
@@ -1297,6 +1310,7 @@ class RggSession:
         def _progress_cb(phase: str, pct: float, detail: str = ""):
             with self.lock:
                 cur = self.dl_slots.get(sid) or {}
+                self.dl_phase = f"{phase}: {detail or fname} ({int(pct)}%)"
                 self.dl_slots[sid] = {
                     "filename": detail or cur.get("filename") or fname,
                     "downloaded": cur.get("downloaded", 0),
@@ -1359,6 +1373,7 @@ class RggSession:
                             break
 
                 if torrent_data is None:
+                    self._set_dl_phase("Resolving Minerva .torrent URL...")
                     t_url = core.minerva_torrent_url(m_clean)
                     if not t_url:
                         self._log(f"Could not determine Minerva torrent URL for: {m_clean}", "WARNING")
@@ -1368,18 +1383,38 @@ class RggSession:
                         t_url,
                         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) Gecko/20100101 Firefox/124.0"},
                     )
+                    chunks = []
+                    got_t = 0
+                    last_t_emit = 0.0
                     with urllib.request.urlopen(req, timeout=60) as r:
-                        torrent_data = r.read()
+                        cl = r.headers.get("Content-Length")
+                        tot_t = int(cl) if (cl and cl.isdigit()) else 0
+                        while not self.dl_stop_event.is_set():
+                            buf = r.read(262144)
+                            if not buf:
+                                break
+                            chunks.append(buf)
+                            got_t += len(buf)
+                            now_t = time.time()
+                            if now_t - last_t_emit >= 0.3:
+                                last_t_emit = now_t
+                                if tot_t > 0:
+                                    self._set_dl_phase(f"Downloading Minerva .torrent ({got_t / 1048576:.1f} / {tot_t / 1048576:.1f} MB)...")
+                                else:
+                                    self._set_dl_phase(f"Downloading Minerva .torrent ({got_t / 1048576:.1f} MB)...")
+                    torrent_data = b"".join(chunks)
                     torrent_tmp = os.path.join(dest_dir, f"neon_minerva_{idx}.torrent")
                     with open(torrent_tmp, "wb") as f:
                         f.write(torrent_data)
                     temp_torrents.append(torrent_tmp)
 
+                self._set_dl_phase(f"Indexing torrent metadata ({len(torrent_data) / 1048576:.1f} MB)...")
                 id_map = core.torrent_file_id_map(torrent_data)
                 suffix_entries = [
                     (fp, ent) for key, ent in id_map.items() for fp in (ent[1],) if key == ent[1]
                 ]
                 self._log(f"Torrent indexed {len(suffix_entries)} files; matching {len(unmatched)} selected item(s)")
+                self._set_dl_phase(f"Matched {len(unmatched)} item(s) — launching aria2c...")
 
                 for fname in list(unmatched.keys()):
                     it = unmatched[fname]
