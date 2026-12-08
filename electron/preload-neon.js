@@ -12,6 +12,14 @@ contextBridge.exposeInMainWorld('neon', {
   openExternal: (url) => ipcRenderer.invoke('neon:openExternal', url),
   copyText: (text) => ipcRenderer.invoke('neon:copyText', text),
   getAppInfo: () => ipcRenderer.invoke('neon:appInfo'),
+  checkUpdate: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (cb) => {
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('neon:updaterStatus', h);
+    return () => ipcRenderer.removeListener('neon:updaterStatus', h);
+  },
   onOpenView: (cb) => {
     const h = (_e, v) => cb(v);
     ipcRenderer.on('neon:openView', h);

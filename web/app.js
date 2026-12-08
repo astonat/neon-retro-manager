@@ -1439,6 +1439,40 @@ if (window.neon && window.neon.onOpenView) {
     });
 }
 
+let _neonUpdaterState = "idle";
+function handleNeonUpdateClick() {
+    if (!window.neon) { showToast("Updater only available in desktop app"); return; }
+    if (_neonUpdaterState === "available") window.neon.downloadUpdate();
+    else if (_neonUpdaterState === "downloaded") window.neon.installUpdate();
+    else window.neon.checkUpdate();
+}
+if (window.neon && window.neon.onUpdaterStatus) {
+    window.neon.onUpdaterStatus((st) => {
+        if (!st) return;
+        _neonUpdaterState = st.state || "idle";
+        const btn = document.getElementById("btn-neon-updater");
+        if (!btn) return;
+        if (st.state === "checking") btn.textContent = "⟳ Checking...";
+        else if (st.state === "available") {
+            btn.textContent = `⬇ Update v${st.version}`;
+            btn.classList.add("primary");
+            showToast(`Update v${st.version} available!`);
+        } else if (st.state === "downloading") {
+            btn.textContent = `⬇ ${Math.round(st.percent || 0)}%`;
+        } else if (st.state === "downloaded") {
+            btn.textContent = "↻ Restart & Install";
+            btn.classList.add("primary");
+        } else if (st.state === "uptodate") {
+            btn.textContent = "✓ Up to date";
+            setTimeout(() => { if (_neonUpdaterState === "uptodate") btn.textContent = "⟳ Check Updates"; }, 3500);
+        } else if (st.state === "error") {
+            btn.textContent = "⟳ Check Updates";
+            btn.title = st.message || "Update check failed";
+            showToast(st.message || "Update check failed");
+        }
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     loadState(true);
     connectSSE();

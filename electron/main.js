@@ -354,6 +354,9 @@ let _autoUpdater = null;
 let _latestReleaseUrl = 'https://github.com/astonat/neon-retro-manager/releases/latest';
 
 function sendUpdaterStatus(payload) {
+  if (hostWin && !hostWin.isDestroyed()) {
+    hostWin.webContents.send('neon:updaterStatus', payload);
+  }
   if (boxshelfView && !boxshelfView.isDestroyed()) {
     boxshelfView.webContents.send('neon:updaterStatus', payload);
   }
@@ -391,6 +394,47 @@ function initUpdater() {
   }
 }
 
+function checkGithubTagsFallback() {
+  const req = https.get(
+    'https://api.github.com/repos/astonat/neon-retro-manager/tags?per_page=15',
+    { headers: { 'User-Agent': 'NeonRetroManager' } },
+    (res) => {
+      let body = '';
+      res.on('data', (c) => (body += c));
+      res.on('end', () => {
+        try {
+          const tags = JSON.parse(body);
+          if (!Array.isArray(tags) || !tags.length) {
+            sendUpdaterStatus({ state: 'uptodate' });
+            return;
+          }
+          let bestTag = '';
+          let bestVer = '';
+          for (const t of tags) {
+            const name = String((t && t.name) || '');
+            const ver = name.replace(/^v/i, '');
+            if (!ver) continue;
+            if (!bestVer || compareSemver(ver, bestVer) > 0) {
+              bestVer = ver;
+              bestTag = name;
+            }
+          }
+          if (bestTag) _latestReleaseUrl = `https://github.com/astonat/neon-retro-manager/releases/tag/${bestTag}`;
+          const cur = app.getVersion();
+          if (bestVer && compareSemver(bestVer, cur) > 0) {
+            sendUpdaterStatus({ state: 'available', version: bestVer });
+          } else {
+            sendUpdaterStatus({ state: 'uptodate' });
+          }
+        } catch {
+          sendUpdaterStatus({ state: 'error', message: 'Failed to parse GitHub tags response' });
+        }
+      });
+    }
+  );
+  req.on('error', (err) => sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Network error') }));
+}
+
 function checkGithubReleaseFallback() {
   sendUpdaterStatus({ state: 'checking' });
   const req = https.get(
@@ -400,15 +444,23 @@ function checkGithubReleaseFallback() {
       let body = '';
       res.on('data', (c) => (body += c));
       res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 400) {
+          checkGithubTagsFallback();
+          return;
+        }
         try {
           const data = JSON.parse(body);
-          const tag = String(data.tag_name || '').replace(/^v/, '');
+          const tag = String(data.tag_name || '').replace(/^v/i, '');
+          if (!tag) {
+            checkGithubTagsFallback();
+            return;
+          }
           if (data.html_url) _latestReleaseUrl = data.html_url;
           const cur = app.getVersion();
-          if (tag && compareSemver(tag, cur) > 0) sendUpdaterStatus({ state: 'available', version: tag });
+          if (compareSemver(tag, cur) > 0) sendUpdaterStatus({ state: 'available', version: tag });
           else sendUpdaterStatus({ state: 'uptodate' });
         } catch {
-          sendUpdaterStatus({ state: 'error', message: 'Failed to parse GitHub release response' });
+          checkGithubTagsFallback();
         }
       });
     }
