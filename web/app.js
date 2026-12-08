@@ -1555,42 +1555,55 @@ function renderManagerUpdaterModal() {
         msgEl.textContent = "Click Check Again to check GitHub for updates.";
     }
 }
+async function triggerManagerUpdateCheck() {
+    if (!window.neon) return;
+    _neonUpdaterInfo = { ...(_neonUpdaterInfo || {}), state: "checking" };
+    _neonUpdaterState = "checking";
+    renderManagerUpdaterModal();
+    try {
+        const res = await window.neon.checkUpdate();
+        if (res && res.status) applyManagerUpdaterStatus(res.status);
+    } catch (err) {
+        applyManagerUpdaterStatus({ state: "error", message: String((err && err.message) || err || "Update check failed") });
+    }
+}
+function applyManagerUpdaterStatus(st) {
+    if (!st) return;
+    _neonUpdaterInfo = st;
+    _neonUpdaterState = st.state || "idle";
+    renderManagerUpdaterModal();
+    renderJobDock();
+    const btn = document.getElementById("btn-neon-updater");
+    if (!btn) return;
+    if (st.state === "checking") btn.textContent = "⟳ Checking...";
+    else if (st.state === "available") {
+        btn.textContent = `⬇ Update v${st.version}`;
+        btn.classList.add("primary");
+        showToast(`Update v${st.version} available!`);
+    } else if (st.state === "downloading") {
+        btn.textContent = `⬇ ${Math.round(st.percent || 0)}%`;
+    } else if (st.state === "downloaded") {
+        btn.textContent = "↻ Restart & Install";
+        btn.classList.add("primary");
+    } else if (st.state === "uptodate") {
+        btn.textContent = "✓ Up to date";
+        setTimeout(() => { if (_neonUpdaterState === "uptodate") btn.textContent = "⟳ Check Updates"; }, 3500);
+    } else if (st.state === "error") {
+        btn.textContent = "⟳ Check Updates";
+        btn.title = st.message || "Update check failed";
+    }
+}
 function handleNeonUpdateClick() {
     if (!window.neon) { showToast("Updater only available in desktop app"); return; }
     const m = document.getElementById("modal-updater");
     if (m) m.classList.add("open");
     renderManagerUpdaterModal();
     if (_neonUpdaterState !== "available" && _neonUpdaterState !== "downloading" && _neonUpdaterState !== "downloaded") {
-        window.neon.checkUpdate();
+        triggerManagerUpdateCheck();
     }
 }
 if (window.neon && window.neon.onUpdaterStatus) {
-    window.neon.onUpdaterStatus((st) => {
-        if (!st) return;
-        _neonUpdaterInfo = st;
-        _neonUpdaterState = st.state || "idle";
-        renderManagerUpdaterModal();
-        renderJobDock();
-        const btn = document.getElementById("btn-neon-updater");
-        if (!btn) return;
-        if (st.state === "checking") btn.textContent = "⟳ Checking...";
-        else if (st.state === "available") {
-            btn.textContent = `⬇ Update v${st.version}`;
-            btn.classList.add("primary");
-            showToast(`Update v${st.version} available!`);
-        } else if (st.state === "downloading") {
-            btn.textContent = `⬇ ${Math.round(st.percent || 0)}%`;
-        } else if (st.state === "downloaded") {
-            btn.textContent = "↻ Restart & Install";
-            btn.classList.add("primary");
-        } else if (st.state === "uptodate") {
-            btn.textContent = "✓ Up to date";
-            setTimeout(() => { if (_neonUpdaterState === "uptodate") btn.textContent = "⟳ Check Updates"; }, 3500);
-        } else if (st.state === "error") {
-            btn.textContent = "⟳ Check Updates";
-            btn.title = st.message || "Update check failed";
-        }
-    });
+    window.neon.onUpdaterStatus((st) => applyManagerUpdaterStatus(st));
 }
 
 function renderJobDock() {

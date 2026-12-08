@@ -143,9 +143,43 @@
     }
   }
 
+  async function triggerUpdateCheck() {
+    updInfo = { ...(updInfo || {}), state: 'checking' };
+    updState = 'checking';
+    renderUpdaterModal();
+    try {
+      const res = await hud.checkUpdate();
+      if (res && res.status) applyUpdaterStatus(res.status);
+    } catch (err) {
+      applyUpdaterStatus({ state: 'error', message: String((err && err.message) || err || 'Update check failed') });
+    }
+  }
+
+  function applyUpdaterStatus(st) {
+    if (!st) return;
+    updInfo = st;
+    updState = st.state || 'idle';
+    activeJobs.update = st;
+    renderJobDock();
+    if (updModal.classList.contains('open')) renderUpdaterModal();
+    if (!btnUpd) return;
+    btnUpd.classList.toggle('upd-avail', updState === 'available' || updState === 'downloaded');
+    if (updState === 'checking') btnUpd.textContent = 'Checking...';
+    else if (updState === 'available') btnUpd.textContent = `Update v${st.version}`;
+    else if (updState === 'downloading') btnUpd.textContent = `Updating ${Math.round(st.percent || 0)}%`;
+    else if (updState === 'downloaded') btnUpd.textContent = 'Restart & Install';
+    else if (updState === 'uptodate') {
+      btnUpd.textContent = 'Up to date';
+      setTimeout(() => { if (updState === 'uptodate') btnUpd.textContent = 'Updates'; }, 3000);
+    } else if (updState === 'error') {
+      btnUpd.textContent = 'Updates';
+      if (st.message) btnUpd.title = st.message;
+    }
+  }
+
   updCloseBtn.addEventListener('click', () => updModal.classList.remove('open'));
   updModal.addEventListener('click', (e) => { if (e.target === updModal) updModal.classList.remove('open'); });
-  updCheckBtn.addEventListener('click', () => hud.checkUpdate());
+  updCheckBtn.addEventListener('click', () => triggerUpdateCheck());
   updDlBtn.addEventListener('click', () => hud.downloadUpdate());
   updInstBtn.addEventListener('click', () => hud.installUpdate());
 
@@ -232,7 +266,7 @@
       updModal.classList.add('open');
       renderUpdaterModal();
       if (updState !== 'available' && updState !== 'downloading' && updState !== 'downloaded') {
-        hud.checkUpdate();
+        triggerUpdateCheck();
       }
     });
   }
@@ -260,25 +294,5 @@
     });
   }
 
-  hud.onUpdaterStatus((st) => {
-    if (!st) return;
-    updInfo = st;
-    updState = st.state || 'idle';
-    activeJobs.update = st;
-    renderJobDock();
-    if (updModal.classList.contains('open')) renderUpdaterModal();
-    if (!btnUpd) return;
-    btnUpd.classList.toggle('upd-avail', updState === 'available' || updState === 'downloaded');
-    if (updState === 'checking') btnUpd.textContent = 'Checking...';
-    else if (updState === 'available') btnUpd.textContent = `Update v${st.version}`;
-    else if (updState === 'downloading') btnUpd.textContent = `Updating ${Math.round(st.percent || 0)}%`;
-    else if (updState === 'downloaded') btnUpd.textContent = 'Restart & Install';
-    else if (updState === 'uptodate') {
-      btnUpd.textContent = 'Up to date';
-      setTimeout(() => { if (updState === 'uptodate') btnUpd.textContent = 'Updates'; }, 3000);
-    } else if (updState === 'error') {
-      btnUpd.textContent = 'Updates';
-      if (st.message) btnUpd.title = st.message;
-    }
-  });
+  hud.onUpdaterStatus((st) => applyUpdaterStatus(st));
 })();

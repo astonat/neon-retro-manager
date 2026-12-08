@@ -154,7 +154,7 @@ function connectEngineEvents(port) {
         const evName = eventLine ? eventLine.slice(7).trim() : '';
         if (evName === 'library_updated') {
           syncFromEnginePort(port, boxshelfApi);
-        } else if (dataLine && boxshelfView && !boxshelfView.isDestroyed()) {
+        } else if (dataLine && boxshelfView && boxshelfView.webContents && !boxshelfView.webContents.isDestroyed()) {
           try {
             const payload = JSON.parse(dataLine.slice(6));
             if (evName === 'rgg_dl_progress' || evName === 'rgg_download_progress') {
@@ -379,12 +379,13 @@ function sendUpdaterStatus(payload) {
   if (hostWin && !hostWin.isDestroyed()) {
     hostWin.webContents.send('neon:updaterStatus', enriched);
   }
-  if (boxshelfView && !boxshelfView.isDestroyed()) {
+  if (boxshelfView && boxshelfView.webContents && !boxshelfView.webContents.isDestroyed()) {
     boxshelfView.webContents.send('neon:updaterStatus', enriched);
   }
-  if (managerView && !managerView.isDestroyed()) {
+  if (managerView && managerView.webContents && !managerView.webContents.isDestroyed()) {
     managerView.webContents.send('neon:updaterStatus', enriched);
   }
+  return enriched;
 }
 
 function compareSemver(a, b) {
@@ -417,83 +418,94 @@ function initUpdater() {
 }
 
 function checkGithubTagsFallback() {
-  const req = https.get(
-    'https://api.github.com/repos/astonat/neon-retro-manager/tags?per_page=15',
-    { headers: { 'User-Agent': 'NeonRetroManager' } },
-    (res) => {
-      let body = '';
-      res.on('data', (c) => (body += c));
-      res.on('end', () => {
-        try {
-          const tags = JSON.parse(body);
-          if (!Array.isArray(tags) || !tags.length) {
-            sendUpdaterStatus({ state: 'uptodate' });
-            return;
-          }
-          let bestTag = '';
-          let bestVer = '';
-          for (const t of tags) {
-            const name = String((t && t.name) || '');
-            const ver = name.replace(/^v/i, '');
-            if (!ver) continue;
-            if (!bestVer || compareSemver(ver, bestVer) > 0) {
-              bestVer = ver;
-              bestTag = name;
+  return new Promise((resolve) => {
+    const req = https.get(
+      'https://api.github.com/repos/astonat/neon-retro-manager/tags?per_page=15',
+      { headers: { 'User-Agent': 'NeonRetroManager' } },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => {
+          try {
+            const tags = JSON.parse(body);
+            if (!Array.isArray(tags) || !tags.length) {
+              resolve(sendUpdaterStatus({ state: 'uptodate' }));
+              return;
             }
+            let bestTag = '';
+            let bestVer = '';
+            for (const t of tags) {
+              const name = String((t && t.name) || '');
+              const ver = name.replace(/^v/i, '');
+              if (!ver) continue;
+              if (!bestVer || compareSemver(ver, bestVer) > 0) {
+                bestVer = ver;
+                bestTag = name;
+              }
+            }
+            if (bestTag) _latestReleaseUrl = `https://github.com/astonat/neon-retro-manager/releases/tag/${bestTag}`;
+            const cur = app.getVersion();
+            if (bestVer && compareSemver(bestVer, cur) > 0) {
+              resolve(sendUpdaterStatus({ state: 'available', version: bestVer }));
+            } else {
+              resolve(sendUpdaterStatus({ state: 'uptodate' }));
+            }
+          } catch {
+            resolve(sendUpdaterStatus({ state: 'error', message: 'Failed to parse GitHub tags response' }));
           }
-          if (bestTag) _latestReleaseUrl = `https://github.com/astonat/neon-retro-manager/releases/tag/${bestTag}`;
-          const cur = app.getVersion();
-          if (bestVer && compareSemver(bestVer, cur) > 0) {
-            sendUpdaterStatus({ state: 'available', version: bestVer });
-          } else {
-            sendUpdaterStatus({ state: 'uptodate' });
-          }
-        } catch {
-          sendUpdaterStatus({ state: 'error', message: 'Failed to parse GitHub tags response' });
-        }
-      });
-    }
-  );
-  req.on('error', (err) => sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Network error') }));
+        });
+      }
+    );
+    req.on('error', (err) => resolve(sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Network error') })));
+  });
 }
 
 function checkGithubReleaseFallback() {
   sendUpdaterStatus({ state: 'checking' });
-  const req = https.get(
-    'https://api.github.com/repos/astonat/neon-retro-manager/releases/latest',
-    { headers: { 'User-Agent': 'NeonRetroManager' } },
-    (res) => {
-      let body = '';
-      res.on('data', (c) => (body += c));
-      res.on('end', () => {
-        if (res.statusCode && res.statusCode >= 400) {
-          checkGithubTagsFallback();
-          return;
-        }
-        try {
-          const data = JSON.parse(body);
-          const tag = String(data.tag_name || '').replace(/^v/i, '');
-          if (!tag) {
-            checkGithubTagsFallback();
+  return new Promise((resolve) => {
+    const req = https.get(
+      'https://api.github.com/repos/astonat/neon-retro-manager/releases/latest',
+      { headers: { 'User-Agent': 'NeonRetroManager' } },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => {
+          if (res.statusCode && res.statusCode >= 400) {
+            checkGithubTagsFallback().then(resolve);
             return;
           }
-          if (data.html_url) _latestReleaseUrl = data.html_url;
-          const cur = app.getVersion();
-          if (compareSemver(tag, cur) > 0) sendUpdaterStatus({ state: 'available', version: tag });
-          else sendUpdaterStatus({ state: 'uptodate' });
-        } catch {
-          checkGithubTagsFallback();
-        }
-      });
-    }
-  );
-  req.on('error', (err) => sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Network error') }));
+          try {
+            const data = JSON.parse(body);
+            const tag = String(data.tag_name || '').replace(/^v/i, '');
+            if (!tag) {
+              checkGithubTagsFallback().then(resolve);
+              return;
+            }
+            if (data.html_url) _latestReleaseUrl = data.html_url;
+            const cur = app.getVersion();
+            if (compareSemver(tag, cur) > 0) resolve(sendUpdaterStatus({ state: 'available', version: tag }));
+            else resolve(sendUpdaterStatus({ state: 'uptodate' }));
+          } catch {
+            checkGithubTagsFallback().then(resolve);
+          }
+        });
+      }
+    );
+    req.on('error', (err) => resolve(sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Network error') })));
+  });
 }
 
 ipcMain.handle('updater:check', async () => {
-  if (_autoUpdater) { try { await _autoUpdater.checkForUpdates(); } catch { sendUpdaterStatus({ state: 'error' }); } }
-  else checkGithubReleaseFallback();
-  return { ok: true };
+  if (_autoUpdater) {
+    try {
+      await _autoUpdater.checkForUpdates();
+    } catch (err) {
+      sendUpdaterStatus({ state: 'error', message: String((err && err.message) || 'Update check failed') });
+    }
+  } else {
+    await checkGithubReleaseFallback();
+  }
+  return { ok: true, status: _lastUpdaterStatus };
 });
 ipcMain.handle('updater:download', async () => {
   if (_autoUpdater) { try { await _autoUpdater.downloadUpdate(); } catch { sendUpdaterStatus({ state: 'error' }); } }

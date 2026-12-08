@@ -737,7 +737,7 @@
                 <div id="mgr-upd-msg" style="padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid var(--border-subtle);font-size:12.5px;line-height:1.45;">Idle</div>
             </div>
             <div class="modal-foot">
-                <button class="icon-btn" onclick="if(window.neon) window.neon.checkUpdate()">⟳ Check Again</button>
+                <button class="icon-btn" onclick="triggerManagerUpdateCheck()">⟳ Check Again</button>
                 <button class="icon-btn primary" id="mgr-upd-dl-btn" style="display:none;" onclick="if(window.neon) window.neon.downloadUpdate()">⬇ Download Update</button>
                 <button class="icon-btn primary" id="mgr-upd-inst-btn" style="display:none;" onclick="if(window.neon) window.neon.installUpdate()">↻ Restart &amp; Install</button>
                 <button class="icon-btn" onclick="closeUpdaterModal()">Close</button>
