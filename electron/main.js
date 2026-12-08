@@ -55,12 +55,16 @@ function getTopOffset() {
   return 0;
 }
 
+const TITLEBAR_H = 32;
+
 function layoutViews() {
   if (!hostWin || hostWin.isDestroyed()) return;
   const b = hostWin.getContentBounds();
-  if (boxshelfApi && boxshelfApi.setTopOffset) boxshelfApi.setTopOffset(0);
-  if (boxshelfView) boxshelfView.setBounds({ x: 0, y: 0, width: b.width, height: b.height });
-  if (managerView) managerView.setBounds({ x: 0, y: 0, width: b.width, height: b.height });
+  const top = hostWin.isFullScreen() ? 0 : TITLEBAR_H;
+  const h = Math.max(0, b.height - top);
+  if (boxshelfApi && boxshelfApi.setTopOffset) boxshelfApi.setTopOffset(top);
+  if (boxshelfView) boxshelfView.setBounds({ x: 0, y: top, width: b.width, height: h });
+  if (managerView) managerView.setBounds({ x: 0, y: top, width: b.width, height: h });
 }
 
 function openOverlay(viewName) {
@@ -197,7 +201,11 @@ function createHostWindow() {
     },
   });
   hostWin.setMenuBarVisibility(false);
-  hostWin.loadURL('data:text/html,<style>html,body{margin:0;background:%2307070c}</style>');
+  const titlebarHtml = `<!DOCTYPE html><html><head><style>
+    html,body{margin:0;padding:0;height:${TITLEBAR_H}px;overflow:hidden;background:#07070c;color:#94a3b8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;user-select:none;}
+    .tb{height:${TITLEBAR_H}px;display:flex;align-items:center;padding:0 12px;-webkit-app-region:drag;border-bottom:1px solid rgba(255,255,255,0.07);box-sizing:border-box;font-size:11.5px;font-weight:600;letter-spacing:0.03em;}
+  </style></head><body><div class="tb">NEON RETRO MANAGER</div></body></html>`;
+  hostWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(titlebarHtml));
 
   boxshelfView = new WebContentsView({
     webPreferences: {
@@ -214,7 +222,7 @@ function createHostWindow() {
     hostWindow: hostWin,
     shelfView: boxshelfView,
     appRoot: APP_ROOT,
-    topOffset: 0,
+    topOffset: TITLEBAR_H,
   });
 
   managerView = new WebContentsView({

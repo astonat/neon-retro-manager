@@ -1,7 +1,7 @@
 {
   "name": "neon-retro-manager",
   "productName": "Neon Retro Manager",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Unified ROM Curator, Library Organizer, Emulator Configurator & 3D Boxshelf Suite",
   "license": "GPL-3.0-only",
   "main": "electron/main.js",
