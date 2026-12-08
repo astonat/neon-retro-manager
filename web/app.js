@@ -484,9 +484,27 @@ async function loadDirectPresets() {
         const res = await apiGet("/api/rgg/direct-presets");
         if (!res || !res.ok) return;
         const myrSel = document.getElementById("direct-myrient-select");
-        if (myrSel && res.myrient) {
-            myrSel.innerHTML = `<option value="">Myrient Console Preset...</option>` +
-                Object.entries(res.myrient).map(([k, u]) => `<option value="${esc(u)}">${esc(k)}</option>`).join("");
+        if (myrSel) {
+            const buildGroups = (dict, prefix) => {
+                if (!dict) return "";
+                const redump = Object.entries(dict).filter(([k]) => k.includes("Redump"));
+                const noIntro = Object.entries(dict).filter(([k]) => !k.includes("Redump"));
+                let out = "";
+                if (redump.length) {
+                    out += `<optgroup label="${esc(prefix)} — Redump">` +
+                        redump.map(([k, u]) => `<option value="${esc(u)}">${esc(prefix)}: ${esc(k)}</option>`).join("") +
+                        `</optgroup>`;
+                }
+                if (noIntro.length) {
+                    out += `<optgroup label="${esc(prefix)} — No-Intro">` +
+                        noIntro.map(([k, u]) => `<option value="${esc(u)}">${esc(prefix)}: ${esc(k)}</option>`).join("") +
+                        `</optgroup>`;
+                }
+                return out;
+            };
+            myrSel.innerHTML = `<option value="">Console Preset (Myrient &amp; Minerva)...</option>` +
+                buildGroups(res.myrient, "Myrient (Direct)") +
+                buildGroups(res.minerva, "Minerva (Torrent)");
         }
         const vimmSel = document.getElementById("direct-vimm-system");
         if (vimmSel && Array.isArray(res.vimm_systems)) {

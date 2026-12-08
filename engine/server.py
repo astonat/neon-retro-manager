@@ -348,6 +348,7 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
             return self._send_json({
                 "ok": True,
                 "myrient": core.MYRIENT_PRESETS,
+                "minerva": core.MINERVA_PRESETS,
                 "vimm_systems": core.VIMM_SYSTEMS,
             })
         if parsed.path == "/api/adb/devices":
