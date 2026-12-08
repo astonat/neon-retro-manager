@@ -369,4 +369,21 @@
       navModal.style.display = 'flex';
     });
   }
+
+  const btnFs = document.getElementById('neonFsBtn');
+  if (btnFs && hud.toggleFullscreen) {
+    btnFs.addEventListener('click', async () => {
+      const res = await hud.toggleFullscreen();
+      if (res && typeof res.fullscreen === 'boolean') {
+        btnFs.textContent = res.fullscreen ? '🗗' : '⛶';
+        btnFs.title = res.fullscreen ? 'Exit Immersive Fullscreen (F11)' : 'Toggle Immersive Fullscreen (F11)';
+      }
+    });
+  }
+  if (btnFs && hud.onFullscreenChange) {
+    hud.onFullscreenChange((isFs) => {
+      btnFs.textContent = isFs ? '🗗' : '⛶';
+      btnFs.title = isFs ? 'Exit Immersive Fullscreen (F11)' : 'Toggle Immersive Fullscreen (F11)';
+    });
+  }
 })();

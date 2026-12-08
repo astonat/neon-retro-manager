@@ -288,4 +288,10 @@ contextBridge.exposeInMainWorld('neonHud', {
     ipcRenderer.on('neon:jobStatus', h);
     return () => ipcRenderer.removeListener('neon:jobStatus', h);
   },
+  toggleFullscreen: () => ipcRenderer.invoke('neon:toggleFullscreen'),
+  onFullscreenChange: (cb) => {
+    const h = (_e, fs) => cb(Boolean(fs));
+    ipcRenderer.on('neon:fullscreenChange', h);
+    return () => ipcRenderer.removeListener('neon:fullscreenChange', h);
+  },
 });

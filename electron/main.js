@@ -258,8 +258,20 @@ function createHostWindow() {
   }
 
   hostWin.on('resize', layoutViews);
-  hostWin.on('enter-full-screen', layoutViews);
-  hostWin.on('leave-full-screen', layoutViews);
+  hostWin.on('enter-full-screen', () => {
+    try { hostWin.setTitleBarOverlay({ color: '#00000000', symbolColor: '#00000000', height: 1 }); } catch {}
+    layoutViews();
+    if (boxshelfView && boxshelfView.webContents && !boxshelfView.webContents.isDestroyed()) {
+      boxshelfView.webContents.send('neon:fullscreenChange', true);
+    }
+  });
+  hostWin.on('leave-full-screen', () => {
+    try { hostWin.setTitleBarOverlay({ color: '#07070c', symbolColor: '#e2e8f0', height: TITLEBAR_H }); } catch {}
+    layoutViews();
+    if (boxshelfView && boxshelfView.webContents && !boxshelfView.webContents.isDestroyed()) {
+      boxshelfView.webContents.send('neon:fullscreenChange', false);
+    }
+  });
   hostWin.on('close', (e) => {
     if (!isQuitting && minimizeToTray) {
       e.preventDefault();
@@ -361,6 +373,11 @@ ipcMain.handle('neon:copyText', (_e, text) => {
   return { ok: true };
 });
 ipcMain.handle('neon:appInfo', () => ({ appRoot: APP_ROOT, dataRoot: DATA_ROOT, isPortable: IS_PORTABLE, enginePort, version: app.getVersion() }));
+ipcMain.handle('neon:toggleFullscreen', () => {
+  if (!hostWin || hostWin.isDestroyed()) return { ok: false };
+  hostWin.setFullScreen(!hostWin.isFullScreen());
+  return { ok: true, fullscreen: hostWin.isFullScreen() };
+});
 
 // =====================================================================
 // GITHUB AUTO-UPDATER (NSIS in-place autoUpdater + Portable release check)
