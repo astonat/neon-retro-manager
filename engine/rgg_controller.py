@@ -1519,11 +1519,11 @@ class RggSession:
                                     spd_b = _parse_aria2_bytes(m.group(6))
                                     eta_s = m.group(7) or ""
                                     if dl_b > 0 or spd_b > 0:
-                                        slot_status = "downloading"
+                                        slot_status = f"downloading • Peers:{peers} Seeds:{seeds}"
                                     elif seeds == 0 and (time.time() - t_connect) > 20:
-                                        slot_status = f"0 seeds ({peers} peers) — try Direct HTTP (LoLROMs / Archive.org)"
+                                        slot_status = f"0 seeds ({peers} peers) — slow/stalled, try Direct HTTP"
                                     else:
-                                        slot_status = f"peers:{peers} seeds:{seeds}"
+                                        slot_status = f"connecting • Peers:{peers} Seeds:{seeds}"
                                     with self.lock:
                                         self.dl_slots[sid] = {
                                             "filename": clean_name,

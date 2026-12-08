@@ -809,19 +809,36 @@ function renderDownloadsView() {
             : (s.total > 0 ? Math.min(100, Math.round((s.downloaded / s.total) * 100)) : 0);
         const sizeProg = s.total > 1 ? `${fmtBytes(s.downloaded)} / ${fmtBytes(s.total)}` : "";
         const spd = s.speed_bps > 0 ? `${(s.speed_bps / (1024 * 1024)).toFixed(2)} MB/s` : "";
-        const peerTag = (s.peers !== undefined || s.seeds !== undefined) ? `P:${s.peers || 0} S:${s.seeds || 0}` : "";
+        const peerTag = (s.peers !== undefined || s.seeds !== undefined) ? `Peers: ${s.peers || 0} • Seeds: ${s.seeds || 0}` : "";
         const meta = [sizeProg, spd, peerTag, s.eta || ""].filter(Boolean).join(" • ");
         return `
             <div class="glass-card" style="margin-bottom:10px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
                     <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>[Slot ${esc(sid)}]</b> ${esc(s.filename)}</div>
-                    <span class="pill solid" style="flex-shrink:0;">${pct}% • ${esc(s.status)}</span>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        <button class="icon-btn sm" onclick="tryAnotherSource('${esc(s.filename)}')" title="Search Archive.org / Vimm's Lair for a faster direct source">🔄 Try Another Source</button>
+                        <span class="pill solid">${pct}% • ${esc(s.status)}</span>
+                    </div>
                 </div>
                 ${meta ? `<div class="mono" style="font-size:11px;color:var(--text-secondary);margin-bottom:6px;">${esc(meta)}</div>` : ""}
                 <div class="mini-progress-track"><div class="mini-progress-fill" style="width:${pct}%;"></div></div>
             </div>
         `;
     }).join("");
+}
+
+function tryAnotherSource(filename) {
+    const cleanTitle = String(filename || "")
+        .replace(/\.[^.]+$/, "")
+        .replace(/\s*\([^)]*\)/g, "")
+        .replace(/\s*\[[^\]]*\]/g, "")
+        .trim();
+    switchView("setup");
+    const prov = document.getElementById("direct-search-provider");
+    const inp = document.getElementById("direct-search-query");
+    if (prov) { prov.value = "archive"; onDirectProviderChange(); }
+    if (inp) { inp.value = cleanTitle; inp.focus(); }
+    if (cleanTitle) runDirectSearch();
 }
 
 /* ==========================================================================

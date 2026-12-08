@@ -154,10 +154,15 @@ def load_groups() -> dict:
     try:
         if os.path.exists(GROUPS_FILE):
             with open(GROUPS_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                data = json.load(f)
+                if isinstance(data, dict) and data:
+                    return data
     except Exception:
         pass
-    return {}
+    # Seed starter Direct-HTTPS Myrient groups for new/empty installs
+    starter = {f'Myrient: {name}': [url] for name, url in MYRIENT_PRESETS.items()}
+    save_groups(starter)
+    return starter
 
 
 def save_groups(groups: dict):

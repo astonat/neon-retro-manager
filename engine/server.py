@@ -30,6 +30,7 @@ else:
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+from engine import rgg_core as core
 from engine.rgg_controller import RggSession
 from engine.ftp_manager import ANDROID_ADB_PATHS, AdbManager, CONSOLE_FTP_PRESETS, FtpManager
 from engine.library_manager import (

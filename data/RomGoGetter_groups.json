@@ -1,1 +1,50 @@
-{}
+{
+  "Myrient: PS2 (Redump)": [
+    "https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%202/"
+  ],
+  "Myrient: PS1 (Redump)": [
+    "https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation/"
+  ],
+  "Myrient: PSP (Redump)": [
+    "https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%20Portable/"
+  ],
+  "Myrient: GameCube (Redump)": [
+    "https://myrient.erista.me/files/Redump/Nintendo%20-%20GameCube%20-%20NKit%20RVZ%20[zstd-19-128k]/"
+  ],
+  "Myrient: Wii (Redump)": [
+    "https://myrient.erista.me/files/Redump/Nintendo%20-%20Wii%20-%20NKit%20RVZ%20[zstd-19-128k]/"
+  ],
+  "Myrient: Xbox (Redump)": [
+    "https://myrient.erista.me/files/Redump/Microsoft%20-%20Xbox/"
+  ],
+  "Myrient: Xbox 360 (Redump)": [
+    "https://myrient.erista.me/files/Redump/Microsoft%20-%20Xbox%20360/"
+  ],
+  "Myrient: Dreamcast (Redump)": [
+    "https://myrient.erista.me/files/Redump/Sega%20-%20Dreamcast/"
+  ],
+  "Myrient: Saturn (Redump)": [
+    "https://myrient.erista.me/files/Redump/Sega%20-%20Saturn/"
+  ],
+  "Myrient: N64 (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%2064%20(BigEndian)/"
+  ],
+  "Myrient: SNES (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/"
+  ],
+  "Myrient: NES (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%20Entertainment%20System%20(Headered)/"
+  ],
+  "Myrient: GBA (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Game%20Boy%20Advance/"
+  ],
+  "Myrient: NDS (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%20DS%20(Decrypted)/"
+  ],
+  "Myrient: 3DS (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%203DS%20(Decrypted)/"
+  ],
+  "Myrient: Genesis (No-Intro)": [
+    "https://myrient.erista.me/files/No-Intro/Sega%20-%20Mega%20Drive%20-%20Genesis/"
+  ]
+}

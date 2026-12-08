@@ -243,6 +243,14 @@ class TestRggCore(unittest.TestCase):
         self.assertEqual(entries[0]["name"], "PS2")
         self.assertEqual(entries[1]["size"], 1048576)
 
+    def test_server_core_and_direct_presets_available(self):
+        import engine.server as srv
+        self.assertTrue(hasattr(srv, "core"))
+        self.assertIn("PS2 (Redump)", srv.core.MYRIENT_PRESETS)
+        self.assertIn("PS2", srv.core.VIMM_SYSTEMS)
+        self.assertTrue(callable(srv.core.search_archive_org))
+        self.assertTrue(callable(srv.core.search_vimm_vault))
+
 
 if __name__ == "__main__":
     unittest.main()
