@@ -295,4 +295,78 @@
   }
 
   hud.onUpdaterStatus((st) => applyUpdaterStatus(st));
+
+  // ── Boxshelf Navigation & Controls Settings ─────────────────────────────────
+  const NAV_STORAGE_KEY = 'neon_boxshelf_nav_prefs';
+  function loadNavPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || '{}');
+      return {
+        upDownMode: raw.upDownMode === 'systems' || raw.upDownMode === 'menus' ? raw.upDownMode : 'disabled',
+        invertLR: Boolean(raw.invertLR),
+        qeSwitchSystems: raw.qeSwitchSystems !== false,
+      };
+    } catch {
+      return { upDownMode: 'disabled', invertLR: false, qeSwitchSystems: true };
+    }
+  }
+  window.neonNavPrefs = loadNavPrefs();
+  function saveNavPrefs() {
+    try { localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(window.neonNavPrefs)); } catch {}
+  }
+
+  const navModal = document.createElement('div');
+  navModal.id = 'neon-nav-modal';
+  navModal.style.cssText = 'position:fixed;inset:0;z-index:99990;display:none;align-items:center;justify-content:center;background:rgba(4,6,12,0.72);backdrop-filter:blur(10px);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;';
+  navModal.innerHTML = `
+    <div class="neon-upd-card" style="width:min(460px,92vw);">
+      <div class="neon-upd-title">Boxshelf Navigation &amp; Controls</div>
+      <div class="neon-upd-sub">Customize how keyboard &amp; controller navigate the 3D shelf and menus</div>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px;">
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:#e2e8f0;">
+          <span>Up / Down Arrow &amp; D-Pad Behavior on Shelf</span>
+          <select id="neon-nav-updown" style="padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);color:#f8fafc;font-size:12.5px;">
+            <option value="disabled">Disabled (Don't scroll system tabs — use Q/E or L2/R2)</option>
+            <option value="menus">Open Menus (Up = Quick Menu, Down = Game Details)</option>
+            <option value="systems">Switch System Tabs (Classic)</option>
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#e2e8f0;cursor:pointer;">
+          <input type="checkbox" id="neon-nav-qe" />
+          <span>Use Q / E keys to switch System Tabs (instead of page jump)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#e2e8f0;cursor:pointer;">
+          <input type="checkbox" id="neon-nav-invertlr" />
+          <span>Invert Left / Right shelf scrolling</span>
+        </label>
+      </div>
+      <div class="neon-upd-actions">
+        <button class="neon-upd-btn primary" id="neon-nav-close-btn" type="button">Done</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(navModal);
+
+  const btnNav = document.getElementById('neonNavBtn');
+  const navUpDownSel = document.getElementById('neon-nav-updown');
+  const navQeChk = document.getElementById('neon-nav-qe');
+  const navInvChk = document.getElementById('neon-nav-invertlr');
+  const navCloseBtn = document.getElementById('neon-nav-close-btn');
+
+  function syncNavModalInputs() {
+    if (navUpDownSel) navUpDownSel.value = window.neonNavPrefs.upDownMode;
+    if (navQeChk) navQeChk.checked = window.neonNavPrefs.qeSwitchSystems;
+    if (navInvChk) navInvChk.checked = window.neonNavPrefs.invertLR;
+  }
+  if (navUpDownSel) navUpDownSel.addEventListener('change', () => { window.neonNavPrefs.upDownMode = navUpDownSel.value; saveNavPrefs(); });
+  if (navQeChk) navQeChk.addEventListener('change', () => { window.neonNavPrefs.qeSwitchSystems = navQeChk.checked; saveNavPrefs(); });
+  if (navInvChk) navInvChk.addEventListener('change', () => { window.neonNavPrefs.invertLR = navInvChk.checked; saveNavPrefs(); });
+  if (navCloseBtn) navCloseBtn.addEventListener('click', () => { navModal.style.display = 'none'; });
+  navModal.addEventListener('click', (e) => { if (e.target === navModal) navModal.style.display = 'none'; });
+  if (btnNav) {
+    btnNav.addEventListener('click', () => {
+      syncNavModalInputs();
+      navModal.style.display = 'flex';
+    });
+  }
 })();

@@ -4054,9 +4054,14 @@ addEventListener("keydown",e=>{
   const k=e.key;let handled=true;setInput("kbd");
   // Scroll speed "relaxed": held arrow keys repeat no faster than this (the keyboard's own repeat rate sets the rest)
   if((k==="ArrowRight"||k==="ArrowLeft")&&e.repeat&&scrollCfg.kbd){const now=performance.now();if(now-kbdMoveAt<scrollCfg.kbd){e.preventDefault();return}kbdMoveAt=now}
-  if(k==="ArrowRight")move(1);else if(k==="ArrowLeft")move(-1);
-  else if(k==="ArrowUp"){if(!e.repeat)sysStep(-1)}else if(k==="ArrowDown"){if(!e.repeat)sysStep(1)}
+  const np=window.neonNavPrefs||{upDownMode:"disabled",invertLR:false,qeSwitchSystems:true};
+  const lrDir=np.invertLR?-1:1;
+  if(k==="ArrowRight")move(lrDir);else if(k==="ArrowLeft")move(-lrDir);
+  else if(k==="ArrowUp"){if(!e.repeat){if(np.upDownMode==="systems")sysStep(-1);else if(np.upDownMode==="menus"){if(typeof toggleMenu==="function")toggleMenu()}}}
+  else if(k==="ArrowDown"){if(!e.repeat){if(np.upDownMode==="systems")sysStep(1);else if(np.upDownMode==="menus"){if(mode==="browse")openDetails()}}}
   else if(mode==="details"&&(k==="q"||k==="Q"||k==="e"||k==="E")){if(!e.repeat){dMenuClose(true);dTab(k==="q"||k==="Q"?-1:1)}} // (beta.7) Q / E: Details' tabs
+  else if((k==="q"||k==="Q")&&np.qeSwitchSystems!==false){if(!e.repeat)sysStep(-1)}
+  else if((k==="e"||k==="E")&&np.qeSwitchSystems!==false){if(!e.repeat)sysStep(1)}
   else if(k==="q"||k==="Q"||k==="PageUp")skip(-1);else if(k==="e"||k==="E"||k==="PageDown")skip(1);
   else if(k==="z"||k==="Z")letter(-1);else if(k==="c"||k==="C")letter(1);
   else if(k==="f"||k==="F"){if(!e.repeat)flip()}
@@ -4441,7 +4446,7 @@ function pollBody(t){
         {const ry=ax[3]||0;if(Math.abs(ry)>.22){setInput("pad");panel.scrollTop+=ry*Math.abs(ry)*26*padF}}if(mode==="customize"){edge(gp,4,()=>custStep(-1));edge(gp,5,()=>custStep(1))}}
       else{
       if(h){setInput("pad");if(h!==held.dir){held={dir:h,t0:t,tl:t};move(h)}else{const f=scrollCfg.f,since=t-held.t0,gap=(since>1400*f?45:since>700*f?75:110)*f;if(since>320*f&&t-held.tl>gap){held.tl=t;move(h)}}}else held.dir=0; // Settings → Controller → Scroll speed
-      if(v&&!prevBtn.v){setInput("pad");sysStep(v)}
+      if(v&&!prevBtn.v){setInput("pad");const np=window.neonNavPrefs||{upDownMode:"disabled"};if(np.upDownMode==="systems")sysStep(v);else if(np.upDownMode==="menus"){if(v<0&&typeof toggleMenu==="function")toggleMenu();else if(v>0&&mode==="browse")openDetails()}}
       }
       prevBtn.v=!!v;prevBtn.h=!!h;
       edge(gp,0,()=>{if(!(panel&&padActivate(panel)))primary()});edge(gp,1,()=>back());edge(gp,2,()=>{if(undoHide&&(mode==="browse"||mode==="details")){undoHide();return}mode==="details"?closeDetails():openDetails()}); // X right after hiding a game: Undo
