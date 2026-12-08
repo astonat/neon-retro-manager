@@ -4,12 +4,220 @@
 
   let dlActive = false;
   let updState = 'idle';
+  let updInfo = { state: 'idle', currentVersion: '', releaseUrl: '' };
 
   const btnRoms = document.getElementById('neonGetRomsBtn');
   const btnOrg = document.getElementById('neonOrgBtn');
   const btnFtp = document.getElementById('neonFtpBtn');
   const btnUpd = document.getElementById('neonUpdBtn');
 
+  // ── Inject shared styles for Updates Modal & Bottom-Right Job Queue Dock ──
+  const styleEl = document.createElement('style');
+  styleEl.textContent = `
+    #neon-upd-modal {
+      position: fixed; inset: 0; z-index: 99990;
+      display: none; align-items: center; justify-content: center;
+      background: rgba(4, 6, 12, 0.72); backdrop-filter: blur(10px);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    #neon-upd-modal.open { display: flex; }
+    .neon-upd-card {
+      width: min(440px, 92vw);
+      background: rgba(14, 16, 26, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 20px;
+      color: #f8fafc;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .neon-upd-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+    .neon-upd-sub { font-size: 12px; color: #94a3b8; margin-bottom: 14px; }
+    .neon-upd-status {
+      padding: 10px 12px; border-radius: 9px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 13px; margin-bottom: 14px; line-height: 1.45;
+    }
+    .neon-upd-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    .neon-upd-btn {
+      padding: 7px 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.07); color: #f8fafc;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .neon-upd-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .neon-upd-btn.primary {
+      background: #00f0ff; color: #05070d; border-color: #00f0ff;
+    }
+    .neon-upd-btn.primary:hover { filter: brightness(1.08); }
+
+    #neon-job-dock {
+      position: fixed; right: 16px; bottom: 16px; z-index: 99980;
+      width: 310px; max-width: calc(100vw - 32px);
+      display: none; flex-direction: column; gap: 8px;
+      padding: 12px 14px; border-radius: 12px;
+      background: rgba(10, 12, 20, 0.92);
+      border: 1px solid rgba(0, 240, 255, 0.28);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+      color: #f8fafc; cursor: pointer;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    #neon-job-dock.open { display: flex; }
+    .neon-job-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: #00f0ff;
+    }
+    .neon-job-row { display: flex; flex-direction: column; gap: 4px; }
+    .neon-job-label {
+      display: flex; justify-content: space-between; gap: 8px;
+      font-size: 11.5px; color: #e2e8f0;
+    }
+    .neon-job-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .neon-job-pct { font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8; flex-shrink: 0; }
+    .neon-job-track {
+      height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden;
+    }
+    .neon-job-fill {
+      height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, #00f0ff, #8b5cf6);
+      transition: width 0.2s ease;
+    }
+    .neon-job-fill.indet {
+      width: 45% !important;
+      animation: neonJobSlide 1.2s infinite ease-in-out;
+    }
+    @keyframes neonJobSlide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(240%); }
+    }
+  `;
+  document.head.appendChild(styleEl);
+
+  // ── Updates Modal DOM ──────────────────────────────────────────────────────
+  const updModal = document.createElement('div');
+  updModal.id = 'neon-upd-modal';
+  updModal.innerHTML = `
+    <div class="neon-upd-card">
+      <div class="neon-upd-title">Neon Retro Manager Updates</div>
+      <div class="neon-upd-sub" id="neon-upd-ver">Checking current version...</div>
+      <div class="neon-upd-status" id="neon-upd-msg">Idle</div>
+      <div class="neon-upd-actions">
+        <button class="neon-upd-btn" id="neon-upd-check-btn" type="button">⟳ Check Again</button>
+        <button class="neon-upd-btn primary" id="neon-upd-dl-btn" type="button" style="display:none;">⬇ Download Update</button>
+        <button class="neon-upd-btn primary" id="neon-upd-inst-btn" type="button" style="display:none;">↻ Restart &amp; Install</button>
+        <button class="neon-upd-btn" id="neon-upd-close-btn" type="button">Close</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(updModal);
+
+  const updVerEl = document.getElementById('neon-upd-ver');
+  const updMsgEl = document.getElementById('neon-upd-msg');
+  const updCheckBtn = document.getElementById('neon-upd-check-btn');
+  const updDlBtn = document.getElementById('neon-upd-dl-btn');
+  const updInstBtn = document.getElementById('neon-upd-inst-btn');
+  const updCloseBtn = document.getElementById('neon-upd-close-btn');
+
+  function renderUpdaterModal() {
+    const st = updInfo || {};
+    const cur = st.currentVersion ? `Current version: v${st.currentVersion}` : 'Checking GitHub Releases...';
+    updVerEl.textContent = cur;
+    updDlBtn.style.display = 'none';
+    updInstBtn.style.display = 'none';
+    if (st.state === 'checking') {
+      updMsgEl.textContent = '⟳ Checking GitHub for the latest release...';
+    } else if (st.state === 'available') {
+      updMsgEl.textContent = `✨ Update v${st.version} is available! Click Download Update to install or open the release.`;
+      updDlBtn.style.display = 'inline-block';
+    } else if (st.state === 'downloading') {
+      updMsgEl.textContent = `⬇ Downloading update... ${Math.round(st.percent || 0)}%`;
+    } else if (st.state === 'downloaded') {
+      updMsgEl.textContent = '✅ Update downloaded and ready! Click Restart & Install to apply.';
+      updInstBtn.style.display = 'inline-block';
+    } else if (st.state === 'uptodate') {
+      updMsgEl.textContent = '✓ You are running the latest version.';
+    } else if (st.state === 'error') {
+      updMsgEl.textContent = `⚠️ ${st.message || 'Update check failed. Try again or check GitHub Releases.'}`;
+    } else {
+      updMsgEl.textContent = 'Click Check Again to check GitHub for updates.';
+    }
+  }
+
+  updCloseBtn.addEventListener('click', () => updModal.classList.remove('open'));
+  updModal.addEventListener('click', (e) => { if (e.target === updModal) updModal.classList.remove('open'); });
+  updCheckBtn.addEventListener('click', () => hud.checkUpdate());
+  updDlBtn.addEventListener('click', () => hud.downloadUpdate());
+  updInstBtn.addEventListener('click', () => hud.installUpdate());
+
+  // ── Bottom-Right Job Queue Dock ────────────────────────────────────────────
+  const jobDock = document.createElement('div');
+  jobDock.id = 'neon-job-dock';
+  jobDock.title = 'Click to open Manager Queue';
+  document.body.appendChild(jobDock);
+
+  const activeJobs = {
+    download: null,
+    analyze: null,
+    group: null,
+    ftp: null,
+    update: null,
+  };
+  let lastJobView = 'downloads';
+
+  jobDock.addEventListener('click', () => hud.openOverlay(lastJobView));
+
+  function renderJobDock() {
+    const items = [];
+    if (activeJobs.download && activeJobs.download.running) {
+      const d = activeJobs.download;
+      const st = d.stats || {};
+      const slots = Array.isArray(d.slots) ? d.slots : [];
+      const activeSlot = slots.find((s) => s.status && s.status !== 'Done' && s.status !== 'Error') || slots[0];
+      const phase = activeSlot ? `${activeSlot.status}: ${activeSlot.filename}` : `Downloading ${st.done || 0}/${st.total || 0}`;
+      const pct = activeSlot ? Math.round(activeSlot.pct || 0) : (st.total ? Math.round(((st.done || 0) / st.total) * 100) : 0);
+      items.push({ label: phase, pct, sub: `${st.done || 0}/${st.total || 0}`, view: 'downloads' });
+    }
+    if (activeJobs.analyze && activeJobs.analyze.analyzing) {
+      items.push({ label: activeJobs.analyze.status || 'Indexing sources...', pct: null, sub: 'Scraping', view: 'setup' });
+    }
+    if (activeJobs.group && activeJobs.group.scanning) {
+      items.push({ label: activeJobs.group.status || 'Scanning directories...', pct: null, sub: 'Groups', view: 'groups' });
+    }
+    if (activeJobs.ftp && activeJobs.ftp.running) {
+      const f = activeJobs.ftp;
+      items.push({ label: f.current_file ? `FTP: ${f.current_file}` : 'Console FTP transfer...', pct: Math.round(f.pct || 0), sub: `${Math.round(f.pct || 0)}%`, view: 'ftp' });
+    }
+    if (activeJobs.update && activeJobs.update.state === 'downloading') {
+      const pct = Math.round(activeJobs.update.percent || 0);
+      items.push({ label: 'Downloading App Update', pct, sub: `${pct}%`, view: 'setup' });
+    }
+
+    if (!items.length) {
+      jobDock.classList.remove('open');
+      return;
+    }
+    lastJobView = items[0].view;
+    jobDock.classList.add('open');
+    jobDock.innerHTML = `
+      <div class="neon-job-head">
+        <span>⚡ ACTIVE JOBS (${items.length})</span>
+        <span style="opacity:0.7;">Click to open</span>
+      </div>
+      ${items.map((it) => `
+        <div class="neon-job-row">
+          <div class="neon-job-label">
+            <span class="neon-job-name">${String(it.label).replace(/</g, '&lt;')}</span>
+            <span class="neon-job-pct">${String(it.sub)}</span>
+          </div>
+          <div class="neon-job-track">
+            <div class="neon-job-fill ${it.pct === null ? 'indet' : ''}" style="width:${it.pct === null ? 45 : Math.max(2, Math.min(100, it.pct))}%"></div>
+          </div>
+        </div>
+      `).join('')}
+    `;
+  }
+
+  // ── Button Wiring ──────────────────────────────────────────────────────────
   if (btnRoms) {
     btnRoms.addEventListener('click', () => hud.openOverlay(dlActive ? 'downloads' : 'setup'));
   }
@@ -21,9 +229,11 @@
   }
   if (btnUpd) {
     btnUpd.addEventListener('click', () => {
-      if (updState === 'available') hud.downloadUpdate();
-      else if (updState === 'downloaded') hud.installUpdate();
-      else hud.checkUpdate();
+      updModal.classList.add('open');
+      renderUpdaterModal();
+      if (updState !== 'available' && updState !== 'downloading' && updState !== 'downloaded') {
+        hud.checkUpdate();
+      }
     });
   }
 
@@ -38,9 +248,26 @@
     }
   });
 
+  if (hud.onJobStatus) {
+    hud.onJobStatus((ev) => {
+      if (!ev) return;
+      if (ev.type === 'download') activeJobs.download = ev.data;
+      else if (ev.type === 'rgg_analysis_progress') activeJobs.analyze = ev.data;
+      else if (ev.type === 'rgg_analysis_done') activeJobs.analyze = { analyzing: false };
+      else if (ev.type === 'rgg_gg_progress') activeJobs.group = ev.data;
+      else if (ev.type === 'ftp_progress') activeJobs.ftp = ev.data;
+      renderJobDock();
+    });
+  }
+
   hud.onUpdaterStatus((st) => {
-    if (!btnUpd || !st) return;
+    if (!st) return;
+    updInfo = st;
     updState = st.state || 'idle';
+    activeJobs.update = st;
+    renderJobDock();
+    if (updModal.classList.contains('open')) renderUpdaterModal();
+    if (!btnUpd) return;
     btnUpd.classList.toggle('upd-avail', updState === 'available' || updState === 'downloaded');
     if (updState === 'checking') btnUpd.textContent = 'Checking...';
     else if (updState === 'available') btnUpd.textContent = `Update v${st.version}`;

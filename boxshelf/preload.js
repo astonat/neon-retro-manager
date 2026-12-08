@@ -283,4 +283,9 @@ contextBridge.exposeInMainWorld('neonHud', {
     ipcRenderer.on('neon:dlBadge', h);
     return () => ipcRenderer.removeListener('neon:dlBadge', h);
   },
+  onJobStatus: (cb) => {
+    const h = (_e, d) => cb(d);
+    ipcRenderer.on('neon:jobStatus', h);
+    return () => ipcRenderer.removeListener('neon:jobStatus', h);
+  },
 });

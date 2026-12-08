@@ -1134,7 +1134,7 @@ class RggSession:
         all_hashes = {}
         if verify_mode in ("Size", "Hash"):
             for bu in http_urls:
-                if bu.startswith("http") and not core.is_lolroms_url(bu):
+                if "archive.org" in bu.lower():
                     try:
                         all_hashes.update(core.fetch_file_hashes(bu, headers))
                     except Exception:
@@ -1274,7 +1274,6 @@ class RggSession:
                             time.sleep(1.5)
 
                 with self.lock:
-                    self.dl_slots.pop(sid, None)
                     if ok:
                         self.dl_stats["done"] += 1
                         if os.path.exists(dest_path):
@@ -1283,16 +1282,42 @@ class RggSession:
                         self.dl_stats["failed"] += 1
                         self.dl_stats["issues"].append(f"Failed: {fname}" + (f" ({last_err})" if last_err else ""))
                 if ok and self.on_file_completed:
-                    try:
-                        self.on_file_completed(dest_path)
-                    except Exception as cb_err:
-                        self._log(f"Post-download hook warning: {cb_err}", "WARNING")
-                self._emit_dl_progress(force=True)
+                    self._run_post_download_hook(sid, fname, dest_path)
+                else:
+                    with self.lock:
+                        self.dl_slots.pop(sid, None)
+                    self._emit_dl_progress(force=True)
 
         with ThreadPoolExecutor(max_workers=parallel) as ex:
             futs = [ex.submit(worker, i + 1) for i in range(parallel)]
             for f in as_completed(futs):
                 f.result()
+
+    def _run_post_download_hook(self, sid: str, fname: str, dest_path: str):
+        def _progress_cb(phase: str, pct: float, detail: str = ""):
+            with self.lock:
+                cur = self.dl_slots.get(sid) or {}
+                self.dl_slots[sid] = {
+                    "filename": detail or cur.get("filename") or fname,
+                    "downloaded": cur.get("downloaded", 0),
+                    "total": cur.get("total", 0),
+                    "pct": pct,
+                    "speed_bps": 0,
+                    "status": phase,
+                }
+            self._emit_dl_progress(force=(phase != "Extracting ZIP"))
+
+        try:
+            try:
+                self.on_file_completed(dest_path, progress_cb=_progress_cb)
+            except TypeError:
+                self.on_file_completed(dest_path)
+        except Exception as cb_err:
+            self._log(f"Post-download hook warning: {cb_err}", "WARNING")
+        finally:
+            with self.lock:
+                self.dl_slots.pop(sid, None)
+            self._emit_dl_progress(force=True)
 
     def _run_minerva_aria2(self, minerva_urls: list, items: list, dest_dir: str):
         aria2c = core.find_aria2c()
@@ -1553,12 +1578,11 @@ class RggSession:
                                     with self.lock:
                                         self._completed_bytes += actual_sz
                                         self.dl_stats["done"] += 1
-                                        self.dl_slots.pop(sid, None)
                                     if self.on_file_completed:
-                                        try:
-                                            self.on_file_completed(dst)
-                                        except Exception as cb_err:
-                                            self._log(f"Post-download hook warning: {cb_err}", "WARNING")
+                                        self._run_post_download_hook(sid, clean_name, dst)
+                                    else:
+                                        with self.lock:
+                                            self.dl_slots.pop(sid, None)
                                     self._log(f"[aria2c] Completed: {clean_name}")
                                     ok = True
                                     break

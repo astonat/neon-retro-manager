@@ -145,13 +145,15 @@ function connectEngineEvents(port) {
       const parts = buf.split('\n\n');
       buf = parts.pop() || '';
       for (const block of parts) {
-        if (block.includes('event: library_updated')) {
+        const eventLine = block.split('\n').find((l) => l.startsWith('event: '));
+        const dataLine = block.split('\n').find((l) => l.startsWith('data: '));
+        const evName = eventLine ? eventLine.slice(7).trim() : '';
+        if (evName === 'library_updated') {
           syncFromEnginePort(port, boxshelfApi);
-        } else if (block.includes('event: rgg_dl_progress')) {
-          const dataLine = block.split('\n').find((l) => l.startsWith('data: '));
-          if (dataLine && boxshelfView && !boxshelfView.isDestroyed()) {
-            try {
-              const payload = JSON.parse(dataLine.slice(6));
+        } else if (dataLine && boxshelfView && !boxshelfView.isDestroyed()) {
+          try {
+            const payload = JSON.parse(dataLine.slice(6));
+            if (evName === 'rgg_dl_progress' || evName === 'rgg_download_progress') {
               const st = payload.stats || {};
               boxshelfView.webContents.send('neon:dlBadge', {
                 running: Boolean(payload.running),
@@ -159,8 +161,11 @@ function connectEngineEvents(port) {
                 total: st.total || 0,
                 speed_bps: st.speed_bps || 0,
               });
-            } catch {}
-          }
+              boxshelfView.webContents.send('neon:jobStatus', { type: 'download', data: payload });
+            } else if (evName === 'rgg_analysis_progress' || evName === 'rgg_analysis_done' || evName === 'rgg_gg_progress' || evName === 'ftp_progress') {
+              boxshelfView.webContents.send('neon:jobStatus', { type: evName, data: payload });
+            }
+          } catch {}
         }
       }
     });
@@ -177,7 +182,9 @@ function createHostWindow() {
     height: 920,
     minWidth: 1120,
     minHeight: 700,
-    frame: true,
+    frame: false,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#07070c', symbolColor: '#e2e8f0', height: 32 },
     autoHideMenuBar: true,
     title: 'Neon Retro Manager',
     backgroundColor: '#07070c',
@@ -352,16 +359,23 @@ ipcMain.handle('neon:appInfo', () => ({ appRoot: APP_ROOT, dataRoot: DATA_ROOT, 
 // =====================================================================
 let _autoUpdater = null;
 let _latestReleaseUrl = 'https://github.com/astonat/neon-retro-manager/releases/latest';
+let _lastUpdaterStatus = { state: 'idle', currentVersion: app.getVersion(), releaseUrl: _latestReleaseUrl };
 
 function sendUpdaterStatus(payload) {
+  const enriched = {
+    ...(payload || {}),
+    currentVersion: app.getVersion(),
+    releaseUrl: _latestReleaseUrl,
+  };
+  _lastUpdaterStatus = enriched;
   if (hostWin && !hostWin.isDestroyed()) {
-    hostWin.webContents.send('neon:updaterStatus', payload);
+    hostWin.webContents.send('neon:updaterStatus', enriched);
   }
   if (boxshelfView && !boxshelfView.isDestroyed()) {
-    boxshelfView.webContents.send('neon:updaterStatus', payload);
+    boxshelfView.webContents.send('neon:updaterStatus', enriched);
   }
   if (managerView && !managerView.isDestroyed()) {
-    managerView.webContents.send('neon:updaterStatus', payload);
+    managerView.webContents.send('neon:updaterStatus', enriched);
   }
 }
 

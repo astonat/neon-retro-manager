@@ -175,25 +175,52 @@ organizer = FolderOrganizer(ORGANIZER_HISTORY_FILE)
 ftp_mgr = FtpManager(os.path.join(DATA_DIR, "ftp_profiles.json"), emit_cb=event_bus.emit)
 
 
-def _post_download_hook(dest_path: str):
+def _post_download_hook(dest_path: str, progress_cb=None):
     global library_cache
     if dest_path.lower().endswith(".zip") and neon_config.get("auto_extract_zip", True) and zipfile.is_zipfile(dest_path):
         try:
             dest_dir = os.path.dirname(dest_path)
             abs_dest = os.path.abspath(dest_dir)
             with zipfile.ZipFile(dest_path, "r") as zf:
-                for mem in zf.infolist():
+                infos = zf.infolist()
+                for mem in infos:
                     tp = os.path.abspath(os.path.join(abs_dest, mem.filename))
                     if not tp.startswith(abs_dest + os.sep) and tp != abs_dest:
                         raise ValueError(f"Blocked unsafe ZIP path: {mem.filename}")
-                zf.extractall(abs_dest)
+                total_uncomp = sum(max(0, m.file_size) for m in infos if not m.is_dir()) or 1
+                done_uncomp = 0
+                last_emit = 0.0
+                if progress_cb:
+                    progress_cb("Extracting ZIP", 0, os.path.basename(dest_path))
+                for mem in infos:
+                    tp = os.path.abspath(os.path.join(abs_dest, mem.filename))
+                    if mem.is_dir():
+                        os.makedirs(tp, exist_ok=True)
+                        continue
+                    os.makedirs(os.path.dirname(tp), exist_ok=True)
+                    with zf.open(mem, "r") as src_f, open(tp, "wb") as dst_f:
+                        while True:
+                            buf = src_f.read(262144)
+                            if not buf:
+                                break
+                            dst_f.write(buf)
+                            done_uncomp += len(buf)
+                            now = time.time()
+                            if progress_cb and (now - last_emit >= 0.1 or done_uncomp >= total_uncomp):
+                                last_emit = now
+                                pct = min(100, round((done_uncomp / total_uncomp) * 100, 1))
+                                progress_cb("Extracting ZIP", pct, os.path.basename(mem.filename) or os.path.basename(dest_path))
             if neon_config.get("delete_zip_after_extract", False):
+                if progress_cb:
+                    progress_cb("Deleting ZIP", 100, os.path.basename(dest_path))
                 try:
                     os.remove(dest_path)
                 except Exception:
                     pass
         except Exception as exc:
             logger.log("WARNING", f"ZIP extraction skipped for {os.path.basename(dest_path)}: {exc}")
+    if progress_cb:
+        progress_cb("Syncing Library", 100, os.path.basename(dest_path))
     library_cache = scan_multi_root_library(neon_config)
     sync_retrobat_gamelists(library_cache)
     event_bus.emit("library_updated", {"total_roms": library_cache["total_roms"], "boxshelf_sync": build_boxshelf_sync_map(neon_config)})

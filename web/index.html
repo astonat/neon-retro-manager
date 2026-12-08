@@ -713,6 +713,24 @@
         </div>
     </div>
 
+    <!-- APP UPDATER MODAL -->
+    <div class="modal-backdrop" id="modal-updater" onclick="if(event.target===this) closeUpdaterModal()">
+        <div class="modal-card" style="max-width:440px;">
+            <div class="modal-head"><span>⟳ Neon Retro Manager Updates</span><button class="icon-btn sm" onclick="closeUpdaterModal()">✕</button></div>
+            <div class="modal-body">
+                <div id="mgr-upd-ver" class="mono" style="font-size:11px;color:var(--text-secondary);">Checking version...</div>
+                <div id="mgr-upd-msg" style="padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid var(--border-subtle);font-size:12.5px;line-height:1.45;">Idle</div>
+            </div>
+            <div class="modal-foot">
+                <button class="icon-btn" onclick="if(window.neon) window.neon.checkUpdate()">⟳ Check Again</button>
+                <button class="icon-btn primary" id="mgr-upd-dl-btn" style="display:none;" onclick="if(window.neon) window.neon.downloadUpdate()">⬇ Download Update</button>
+                <button class="icon-btn primary" id="mgr-upd-inst-btn" style="display:none;" onclick="if(window.neon) window.neon.installUpdate()">↻ Restart &amp; Install</button>
+                <button class="icon-btn" onclick="closeUpdaterModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="neon-job-dock" title="Click to view active job"></div>
     <div class="toast-stack" id="toast-stack"></div>
     <script src="app.js"></script>
 </body>

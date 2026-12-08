@@ -241,6 +241,7 @@ function updateTelemetry() {
         dlWrap.style.display = "none";
         document.getElementById("sidebar-dl-speed").textContent = "Idle";
     }
+    if (typeof renderJobDock === "function") renderJobDock();
 }
 
 function connectSSE() {
@@ -797,7 +798,9 @@ function renderDownloadsView() {
         return;
     }
     box.innerHTML = slots.map(([sid, s]) => {
-        const pct = s.total > 0 ? Math.min(100, Math.round((s.downloaded / s.total) * 100)) : 0;
+        const pct = typeof s.pct === "number"
+            ? Math.max(0, Math.min(100, Math.round(s.pct)))
+            : (s.total > 0 ? Math.min(100, Math.round((s.downloaded / s.total) * 100)) : 0);
         const sizeProg = s.total > 1 ? `${fmtBytes(s.downloaded)} / ${fmtBytes(s.total)}` : "";
         const spd = s.speed_bps > 0 ? `${(s.speed_bps / (1024 * 1024)).toFixed(2)} MB/s` : "";
         const peerTag = (s.peers !== undefined || s.seeds !== undefined) ? `P:${s.peers || 0} S:${s.seeds || 0}` : "";
@@ -1440,16 +1443,55 @@ if (window.neon && window.neon.onOpenView) {
 }
 
 let _neonUpdaterState = "idle";
+let _neonUpdaterInfo = { state: "idle", currentVersion: "", releaseUrl: "" };
+function closeUpdaterModal() {
+    const m = document.getElementById("modal-updater");
+    if (m) m.classList.remove("open");
+}
+function renderManagerUpdaterModal() {
+    const st = _neonUpdaterInfo || {};
+    const verEl = document.getElementById("mgr-upd-ver");
+    const msgEl = document.getElementById("mgr-upd-msg");
+    const dlBtn = document.getElementById("mgr-upd-dl-btn");
+    const instBtn = document.getElementById("mgr-upd-inst-btn");
+    if (!verEl || !msgEl) return;
+    verEl.textContent = st.currentVersion ? `Current version: v${st.currentVersion}` : "Checking GitHub Releases...";
+    if (dlBtn) dlBtn.style.display = "none";
+    if (instBtn) instBtn.style.display = "none";
+    if (st.state === "checking") {
+        msgEl.textContent = "⟳ Checking GitHub for the latest release...";
+    } else if (st.state === "available") {
+        msgEl.textContent = `✨ Update v${st.version} is available! Click Download Update to install or open the release.`;
+        if (dlBtn) dlBtn.style.display = "inline-flex";
+    } else if (st.state === "downloading") {
+        msgEl.textContent = `⬇ Downloading update... ${Math.round(st.percent || 0)}%`;
+    } else if (st.state === "downloaded") {
+        msgEl.textContent = "✅ Update downloaded and ready! Click Restart & Install to apply.";
+        if (instBtn) instBtn.style.display = "inline-flex";
+    } else if (st.state === "uptodate") {
+        msgEl.textContent = "✓ You are running the latest version.";
+    } else if (st.state === "error") {
+        msgEl.textContent = `⚠️ ${st.message || "Update check failed. Try again or check GitHub Releases."}`;
+    } else {
+        msgEl.textContent = "Click Check Again to check GitHub for updates.";
+    }
+}
 function handleNeonUpdateClick() {
     if (!window.neon) { showToast("Updater only available in desktop app"); return; }
-    if (_neonUpdaterState === "available") window.neon.downloadUpdate();
-    else if (_neonUpdaterState === "downloaded") window.neon.installUpdate();
-    else window.neon.checkUpdate();
+    const m = document.getElementById("modal-updater");
+    if (m) m.classList.add("open");
+    renderManagerUpdaterModal();
+    if (_neonUpdaterState !== "available" && _neonUpdaterState !== "downloading" && _neonUpdaterState !== "downloaded") {
+        window.neon.checkUpdate();
+    }
 }
 if (window.neon && window.neon.onUpdaterStatus) {
     window.neon.onUpdaterStatus((st) => {
         if (!st) return;
+        _neonUpdaterInfo = st;
         _neonUpdaterState = st.state || "idle";
+        renderManagerUpdaterModal();
+        renderJobDock();
         const btn = document.getElementById("btn-neon-updater");
         if (!btn) return;
         if (st.state === "checking") btn.textContent = "⟳ Checking...";
@@ -1468,9 +1510,58 @@ if (window.neon && window.neon.onUpdaterStatus) {
         } else if (st.state === "error") {
             btn.textContent = "⟳ Check Updates";
             btn.title = st.message || "Update check failed";
-            showToast(st.message || "Update check failed");
         }
     });
+}
+
+function renderJobDock() {
+    const dock = document.getElementById("neon-job-dock");
+    if (!dock) return;
+    const items = [];
+    if (state.rgg && state.rgg.dl_running) {
+        const st = state.rgg.dl_stats || {};
+        const slots = Object.values(state.rgg.dl_slots || {});
+        const activeSlot = slots.find(s => s.status && s.status !== "Done" && s.status !== "Error") || slots[0];
+        const pct = activeSlot
+            ? (typeof activeSlot.pct === "number" ? Math.round(activeSlot.pct) : (activeSlot.total > 0 ? Math.round((activeSlot.downloaded / activeSlot.total) * 100) : 0))
+            : (st.total ? Math.round(((st.done || 0) / st.total) * 100) : 0);
+        const label = activeSlot ? `${activeSlot.status}: ${activeSlot.filename}` : `Downloading ${st.done || 0}/${st.total || 0}`;
+        items.push({ label, pct, sub: `${st.done || 0}/${st.total || 0}`, view: "downloads" });
+    }
+    if (state.rgg && state.rgg.analyzing) {
+        items.push({ label: state.rgg.analysis_status || "Indexing sources...", pct: null, sub: "Scraping", view: "setup" });
+    }
+    if (state.rgg && state.rgg.gg_scanning) {
+        items.push({ label: state.rgg.gg_status || "Scanning directories...", pct: null, sub: "Groups", view: "groups" });
+    }
+    if (state.ftp && state.ftp.active_job && state.ftp.active_job.running) {
+        const f = state.ftp.active_job;
+        items.push({ label: f.current_file ? `FTP: ${f.current_file}` : "Console FTP transfer...", pct: Math.round(f.pct || 0), sub: `${Math.round(f.pct || 0)}%`, view: "ftp" });
+    }
+    if (_neonUpdaterState === "downloading") {
+        const pct = Math.round(_neonUpdaterInfo.percent || 0);
+        items.push({ label: "Downloading App Update", pct, sub: `${pct}%`, view: "setup" });
+    }
+    if (!items.length) {
+        dock.classList.remove("open");
+        return;
+    }
+    dock.classList.add("open");
+    dock.onclick = () => switchView(items[0].view);
+    dock.innerHTML = `
+        <div class="job-dock-head"><span>⚡ ACTIVE JOBS (${items.length})</span><span style="opacity:0.7;">Click to view</span></div>
+        ${items.map(it => `
+            <div class="job-dock-row">
+                <div class="job-dock-label">
+                    <span class="job-dock-name">${esc(it.label)}</span>
+                    <span class="job-dock-pct">${esc(it.sub)}</span>
+                </div>
+                <div class="mini-progress-track">
+                    <div class="mini-progress-fill ${it.pct === null ? "indet" : ""}" style="width:${it.pct === null ? 45 : Math.max(2, Math.min(100, it.pct))}%"></div>
+                </div>
+            </div>
+        `).join("")}
+    `;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
