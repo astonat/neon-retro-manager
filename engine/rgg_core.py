@@ -10,6 +10,7 @@
 
 import sys
 import os
+import gzip
 import hashlib
 import queue
 from urllib.parse import urljoin, urlsplit, urlunsplit, unquote, quote
@@ -984,6 +985,19 @@ MINERVA_HEADERS = {
     'Sec-Fetch-User':            '?1',
 }
 
+MINERVA_ROW_RE = re.compile(r'<a href="([^"]*?)"[^>]*>([^<]+)</a>\s*<span>([^<]+)</span>')
+
+def _read_http_text(resp) -> str:
+    """Read HTTP response bytes, decompressing gzip if present, and decode UTF-8."""
+    raw = resp.read()
+    enc = (resp.headers.get('Content-Encoding') or '').lower()
+    if 'gzip' in enc or raw[:2] == b'\x1f\x8b':
+        try:
+            raw = gzip.decompress(raw)
+        except Exception:
+            pass
+    return raw.decode('utf-8', errors='replace')
+
 def fetch_minerva_filenames(url: str) -> tuple[list, str | None]:
     """Fetch file listing from a Minerva browse URL or local HTML file."""
     if os.path.isfile(url.strip()):
@@ -991,19 +1005,26 @@ def fetch_minerva_filenames(url: str) -> tuple[list, str | None]:
             html = f.read()
         page_title = os.path.splitext(os.path.basename(url.strip()))[0]
     else:
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) Gecko/20100101 Firefox/124.0'})
+        req = urllib.request.Request(
+            url,
+            headers={
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) Gecko/20100101 Firefox/124.0',
+                'Accept-Encoding': 'gzip',
+            },
+        )
         with urllib.request.urlopen(req, timeout=30) as r:
-            html = r.read().decode('utf-8', errors='replace')
+            html = _read_http_text(r)
         m = re.search(r'/browse/[^/]+/([^/]+)/?$', url.rstrip('/'))
         page_title = urllib.parse.unquote(m.group(1)) if m else None
     # Extract filename from anchor text and full path from href for torrent matching.
     # href is like /rom?name=./Collection/filename.ext — anchor text is display name without extension.
-    # We store (filename_with_ext, size, torrent_path) where torrent_path is the
-    # relative path inside the torrent (e.g. "Collection/filename.ext").
+    # Split on data-name=" to guarantee O(N) linear parsing instead of quadratic DOTALL backtracking.
     results = []
-    for entry in re.finditer(
-            r'data-name="[^"]*".*?<a href="([^"]*?)"[^>]*>([^<]+)</a>\s*<span>([^<]+)</span>',
-            html, re.DOTALL):
+    chunks = html.split('data-name="')
+    for chunk in chunks[1:]:
+        entry = MINERVA_ROW_RE.search(chunk[:2000])
+        if not entry:
+            continue
         href      = entry.group(1)
         disp_name = html_unescape(entry.group(2).strip())
         size_str  = entry.group(3).strip()
@@ -1220,18 +1241,155 @@ def _fetch_html_cached(url: str, headers: dict = None) -> str:
     sig = ('html', url)
     if sig in _url_fetch_cache:
         return _url_fetch_cache[sig][0]
-    req = urllib.request.Request(url, headers=headers or {'User-Agent': 'Mozilla/5.0'})
+    hdrs = dict(headers or {'User-Agent': 'Mozilla/5.0'})
+    hdrs.setdefault('Accept-Encoding', 'gzip')
+    req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=30) as r:
-        html = r.read().decode('utf-8', errors='replace')
+        html = _read_http_text(r)
     _url_fetch_cache[sig] = (html, None)
     return html
+
+DIRECT_ROM_EXTS = {
+    '.zip', '.7z', '.rar', '.iso', '.chd', '.rvz', '.cso', '.nsp', '.xci',
+    '.gba', '.gbc', '.gb', '.nds', '.3ds', '.cia', '.n64', '.z64', '.v64',
+    '.sfc', '.smc', '.nes', '.fds', '.bin', '.cue', '.rom', '.gcm', '.wbfs',
+    '.pbp', '.pkg', '.wad', '.sms', '.md', '.gen', '.pce',
+}
+
+MYRIENT_PRESETS = {
+    'PS2 (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%202/',
+    'PS1 (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation/',
+    'PSP (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%20Portable/',
+    'GameCube (Redump)': 'https://myrient.erista.me/files/Redump/Nintendo%20-%20GameCube%20-%20NKit%20RVZ%20[zstd-19-128k]/',
+    'Wii (Redump)': 'https://myrient.erista.me/files/Redump/Nintendo%20-%20Wii%20-%20NKit%20RVZ%20[zstd-19-128k]/',
+    'Xbox (Redump)': 'https://myrient.erista.me/files/Redump/Microsoft%20-%20Xbox/',
+    'Xbox 360 (Redump)': 'https://myrient.erista.me/files/Redump/Microsoft%20-%20Xbox%20360/',
+    'Dreamcast (Redump)': 'https://myrient.erista.me/files/Redump/Sega%20-%20Dreamcast/',
+    'Saturn (Redump)': 'https://myrient.erista.me/files/Redump/Sega%20-%20Saturn/',
+    'N64 (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%2064%20(BigEndian)/',
+    'SNES (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/',
+    'NES (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%20Entertainment%20System%20(Headered)/',
+    'GBA (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Game%20Boy%20Advance/',
+    'NDS (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%20DS%20(Decrypted)/',
+    '3DS (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%203DS%20(Decrypted)/',
+    'Genesis (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Sega%20-%20Mega%20Drive%20-%20Genesis/',
+}
+
+VIMM_SYSTEMS = [
+    'NES', 'SNES', 'N64', 'GB', 'GBC', 'GBA', 'DS', 'GameCube', 'Wii',
+    'PS1', 'PS2', 'PS3', 'PSP', 'Genesis', 'Saturn', 'Dreamcast', 'Xbox', 'Xbox360',
+]
+
+def is_direct_file_url(url: str) -> bool:
+    """Return True if URL points directly to a downloadable ROM/archive file."""
+    u = (url or '').strip().split('#', 1)[0]
+    if not (u.startswith('http://') or u.startswith('https://')):
+        return False
+    path = urlsplit(u).path.lower()
+    _, ext = os.path.splitext(path)
+    return ext in DIRECT_ROM_EXTS
+
+def is_vimm_url(url: str) -> bool:
+    """Return True if URL is a Vimm's Lair vault entry URL."""
+    u = (url or '').strip().lower()
+    return 'vimm.net/vault/' in u
+
+def fetch_vimm_vault_entry(url: str) -> tuple[list, str | None]:
+    """Extract direct mediaId download link and filename from a Vimm's Lair vault page."""
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Referer': 'https://vimm.net/',
+        'Accept-Encoding': 'gzip',
+    }
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=25) as r:
+        body = _read_http_text(r)
+    m_title = re.search(r'<span[^>]*class="sectionTitle"[^>]*>([^<]+)</span>', body) or re.search(r'<title>([^<]+)</title>', body)
+    title = html.unescape(m_title.group(1)).replace(" - Vimm's Lair", '').strip() if m_title else 'Vimm ROM'
+    m_media = re.search(r'name="mediaId"\s+value="(\d+)"', body)
+    if not m_media:
+        m_media = re.search(r'mediaId=(\d+)', body)
+    if not m_media:
+        raise ValueError("Could not find Vimm's Lair mediaId on this page (it may be unavailable or gated).")
+    media_id = m_media.group(1)
+    m_size = re.search(r'id="dl_size"[^>]*>([^<]+)<', body)
+    size_str = m_size.group(1).strip() if m_size else ''
+    safe_title = re.sub(r'[<>:"/\\|?*]', '_', title).strip() or f'vimm_{media_id}'
+    fname = f'{safe_title}.zip'
+    dl_url = f'https://dl2.vimm.net/?mediaId={media_id}'
+    return [(fname, size_str, dl_url)], title
+
+def search_vimm_vault(system: str, query: str, limit: int = 30) -> list[dict]:
+    """Search Vimm's Lair Vault for a system + query, returning [{title, url, meta}]."""
+    sys_code = quote((system or 'PS2').strip())
+    q_enc = quote((query or '').strip())
+    search_url = f'https://vimm.net/vault/?p=list&system={sys_code}&q={q_enc}'
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Referer': 'https://vimm.net/vault/',
+        'Accept-Encoding': 'gzip',
+    }
+    req = urllib.request.Request(search_url, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        body = _read_http_text(r)
+    results = []
+    seen = set()
+    for m in re.finditer(r'<a\s+href="(/vault/(\d+))"[^>]*>([^<]+)</a>', body):
+        href, vid, title = m.group(1), m.group(2), html.unescape(m.group(3)).strip()
+        if not title or vid in seen:
+            continue
+        seen.add(vid)
+        results.append({
+            'title': title,
+            'url': f'https://vimm.net{href}',
+            'meta': f"Vimm's Lair ({system})",
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+def search_archive_org(query: str, limit: int = 25) -> list[dict]:
+    """Search Archive.org for downloadable ROM collections/items, returning [{title, url, meta}]."""
+    q = (query or '').strip()
+    if not q:
+        return []
+    api_url = (
+        'https://archive.org/advancedsearch.php?'
+        f'q={quote(q)}&fl[]=identifier,title,downloads&sort[]=downloads+desc&rows={int(limit)}&output=json'
+    )
+    req = urllib.request.Request(api_url, headers={'User-Agent': 'NeonRetroManager/1.0', 'Accept-Encoding': 'gzip'})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.loads(_read_http_text(r))
+    docs = (data.get('response') or {}).get('docs') or []
+    out = []
+    for d in docs:
+        ident = d.get('identifier')
+        if not ident:
+            continue
+        title = d.get('title') or ident
+        if isinstance(title, list):
+            title = title[0] if title else ident
+        dls = d.get('downloads')
+        meta = f'Archive.org ({dls:,} downloads)' if isinstance(dls, int) else 'Archive.org'
+        out.append({
+            'title': str(title),
+            'url': f'https://archive.org/download/{quote(str(ident))}/',
+            'meta': meta,
+        })
+    return out
 
 def fetch_url_cached(url: str, access: str = None, secret: str = None) -> tuple[list, str | None]:
     """Fetch file listing for a URL, using an in-memory cache keyed by URL+credentials."""
     sig = (url, access, secret)
     if sig in _url_fetch_cache:
         return _url_fetch_cache[sig]
-    if is_lolroms_url(url):
+    if is_direct_file_url(url):
+        clean_u = url.split('#', 1)[0]
+        fname = unquote(os.path.basename(urlsplit(clean_u).path)) or 'download.bin'
+        result = ([(fname, '', clean_u)], fname)
+    elif is_vimm_url(url):
+        result = fetch_vimm_vault_entry(url)
+    elif is_lolroms_url(url):
         result = fetch_lolroms_filenames(url)
     elif is_minerva_url(url):
         result = fetch_minerva_filenames(url)

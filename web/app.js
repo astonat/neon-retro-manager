@@ -170,6 +170,7 @@ async function loadState(syncInputs = false) {
     if (syncInputs) {
         syncRggSetupInputs();
         renderExcludeChips();
+        loadDirectPresets();
     }
     if (state.currentView === "selection") renderSelectionView();
     if (state.currentView === "compat") renderCompatView();
@@ -466,6 +467,80 @@ function presetGroupScan(provider, url) {
     document.getElementById("gg-provider").value = provider;
     document.getElementById("gg-root-url").value = url;
     startGroupScan();
+}
+
+let _directPresetsLoaded = false;
+async function loadDirectPresets() {
+    if (_directPresetsLoaded) return;
+    try {
+        const res = await apiGet("/api/rgg/direct-presets");
+        if (!res || !res.ok) return;
+        const myrSel = document.getElementById("direct-myrient-select");
+        if (myrSel && res.myrient) {
+            myrSel.innerHTML = `<option value="">Myrient Console Preset...</option>` +
+                Object.entries(res.myrient).map(([k, u]) => `<option value="${esc(u)}">${esc(k)}</option>`).join("");
+        }
+        const vimmSel = document.getElementById("direct-vimm-system");
+        if (vimmSel && Array.isArray(res.vimm_systems)) {
+            vimmSel.innerHTML = res.vimm_systems.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+        }
+        _directPresetsLoaded = true;
+    } catch {}
+}
+
+function onDirectProviderChange() {
+    const prov = document.getElementById("direct-search-provider").value;
+    const vimmSel = document.getElementById("direct-vimm-system");
+    if (vimmSel) vimmSel.style.display = prov === "vimm" ? "inline-block" : "none";
+}
+
+async function loadMyrientPreset() {
+    const url = document.getElementById("direct-myrient-select").value;
+    if (!url) { showToast("Choose a Myrient console first"); return; }
+    document.getElementById("rgg-urls").value = url;
+    await runGoGet();
+}
+
+async function runDirectSearch() {
+    const provider = document.getElementById("direct-search-provider").value;
+    const query = (document.getElementById("direct-search-query").value || "").trim();
+    const system = (document.getElementById("direct-vimm-system").value || "PS2").trim();
+    if (!query) { showToast("Enter a game or collection name to search"); return; }
+    const box = document.getElementById("direct-search-results");
+    const btn = document.getElementById("btn-direct-search");
+    btn.disabled = true;
+    box.style.display = "block";
+    box.innerHTML = `<div class="mono" style="font-size:11px;color:var(--text-secondary);">Searching ${esc(provider === "vimm" ? "Vimm's Lair" : "Archive.org")}...</div>`;
+    const res = await apiPost("/api/rgg/direct-search", { provider, query, system });
+    btn.disabled = false;
+    if (!res.ok) {
+        box.innerHTML = `<div class="mono" style="font-size:11px;color:var(--danger);">${esc(res.error || "Search failed")}</div>`;
+        return;
+    }
+    const items = res.results || [];
+    if (!items.length) {
+        box.innerHTML = `<div class="mono" style="font-size:11px;color:var(--text-secondary);">No results found.</div>`;
+        return;
+    }
+    box.innerHTML = items.map(it => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;border-bottom:1px solid var(--border-subtle);">
+            <div style="min-width:0;flex:1;">
+                <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.title)}</div>
+                <div class="mono" style="font-size:10.5px;color:var(--text-secondary);">${esc(it.meta || "")} — ${esc(it.url)}</div>
+            </div>
+            <button class="icon-btn sm primary" onclick="pickDirectResult('${esc(it.url)}')">⚡ Load &amp; GoGet!</button>
+        </div>
+    `).join("");
+}
+
+async function pickDirectResult(url) {
+    document.getElementById("rgg-urls").value = url;
+    await runGoGet();
+}
+
+async function downloadSelectedNow() {
+    await startRggDownload();
+    switchView("downloads");
 }
 
 async function softResetRgg() {
@@ -1260,7 +1335,43 @@ function renderLogs() {
     pre.textContent = rows.map(l => `[${l.time}] [${l.level.padEnd(8)}] ${l.message}`).join("\n");
     pre.scrollTop = pre.scrollHeight;
 }
-function copyLogs() { navigator.clipboard.writeText(document.getElementById("logs-pre").textContent || ""); showToast("Logs copied"); }
+async function copyLogs() {
+    const pre = document.getElementById("logs-pre");
+    let text = (pre && pre.textContent) || "";
+    if (!text && Array.isArray(state.logs) && state.logs.length) {
+        text = state.logs.map(l => `[${l.time}] [${l.level.padEnd(8)}] ${l.message}`).join("\n");
+    }
+    if (!text) {
+        showToast("No logs to copy");
+        return;
+    }
+    try {
+        if (window.neon && typeof window.neon.copyText === "function") {
+            const res = await window.neon.copyText(text);
+            if (res && res.ok) { showToast("Logs copied"); return; }
+        }
+    } catch {}
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(text);
+            showToast("Logs copied");
+            return;
+        }
+    } catch {}
+    try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) { showToast("Logs copied"); return; }
+    } catch {}
+    showToast("Copy failed", "error");
+}
 async function clearLogs() { await apiPost("/api/logs/clear"); state.logs = []; renderLogs(); }
 
 function openCmd() {

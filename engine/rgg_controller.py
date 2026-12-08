@@ -137,8 +137,8 @@ class RggSession:
         self.dat_path = ""
         self.dat_entries = []
 
-        # Selection state
-        self.mode = self.settings.get("mode", "1G1R")
+        # Selection state (always default to None so scraping never auto-queues everything)
+        self.mode = "None"
         self.region_filter = "All Regions"
         self.language_filter = "All Languages"
         self.available_regions = []
@@ -519,6 +519,7 @@ class RggSession:
             self.available_languages = []
             self.compat_results = []
             self.compat_status = "Idle"
+            self.mode = "None"
         core.invalidate_url_cache()
         self.emit("rgg_analysis_done", {"reset": True})
 
@@ -793,7 +794,8 @@ class RggSession:
                 if not d:
                     continue
                 if selected and not d.get("selected"):
-                    inst0 = (d.get("instances") or [{}])[0]
+                    instances = d.get("instances") or [{}]
+                    inst0 = (core.select_best(instances) if len(instances) > 1 else None) or instances[0]
                     d["selected"] = {
                         "filename": inst0.get("filename", k),
                         "size": inst0.get("size", ""),
@@ -1209,6 +1211,12 @@ class RggSession:
                             req_h.update({
                                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
                                 "Referer": "https://lolroms.com/",
+                                "Accept": "*/*",
+                            })
+                        elif "vimm.net" in url.lower():
+                            req_h.update({
+                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                                "Referer": "https://vimm.net/",
                                 "Accept": "*/*",
                             })
                         if resume_pos > 0:

@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('neon', {
   pickFiles: (filters) => ipcRenderer.invoke('neon:pickFiles', filters),
   syncBoxshelf: () => ipcRenderer.invoke('neon:syncBoxshelf'),
   openExternal: (url) => ipcRenderer.invoke('neon:openExternal', url),
+  copyText: (text) => ipcRenderer.invoke('neon:copyText', text),
   getAppInfo: () => ipcRenderer.invoke('neon:appInfo'),
   onOpenView: (cb) => {
     const h = (_e, v) => cb(v);

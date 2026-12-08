@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog, protocol, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, protocol, shell, Tray, Menu, nativeImage, clipboard } = require('electron');
 const { spawn } = require('child_process');
 const http = require('http');
 const https = require('https');
@@ -341,6 +341,10 @@ ipcMain.handle('neon:pickFiles', async (_e, filters) => {
 });
 ipcMain.handle('neon:syncBoxshelf', async () => syncFromEnginePort(enginePort, boxshelfApi));
 ipcMain.handle('neon:openExternal', (_e, u) => { if (typeof u === 'string' && u.startsWith('http')) shell.openExternal(u); return { ok: true }; });
+ipcMain.handle('neon:copyText', (_e, text) => {
+  clipboard.writeText(String(text || ''));
+  return { ok: true };
+});
 ipcMain.handle('neon:appInfo', () => ({ appRoot: APP_ROOT, dataRoot: DATA_ROOT, isPortable: IS_PORTABLE, enginePort, version: app.getVersion() }));
 
 // =====================================================================

@@ -186,6 +186,42 @@ class TestRggCore(unittest.TestCase):
         self.assertEqual(names, ["Game One (USA).iso", "Game Two (USA).chd"])
         self.assertEqual(entries[0][2], "https://mirror.example/ps2/Game%20One%20(USA).iso")
 
+    def test_minerva_scraper_linear_speed(self):
+        import time as _time
+        rows = [
+            f'<div class="row" data-name="Game {i} (USA)"><a href="/rom?name=./Set/Game%20{i}%20(USA).zip">Game {i} (USA)</a> <span>1.2M</span></div>'
+            for i in range(5000)
+        ]
+        html_doc = "<html><body>" + "\n".join(rows) + "</body></html>"
+        with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as tf:
+            tf.write(html_doc)
+            tf_path = tf.name
+        try:
+            t0 = _time.perf_counter()
+            entries, _ = core.fetch_minerva_filenames(tf_path)
+            dt = _time.perf_counter() - t0
+            self.assertEqual(len(entries), 5000)
+            self.assertLess(dt, 0.5)
+        finally:
+            os.remove(tf_path)
+
+    def test_default_selection_mode_none(self):
+        sess = RggSession()
+        self.assertEqual(sess.mode, "None")
+        sess.raw_file_entries = [
+            ("Super Game (USA).zip", "1.0M", "https://example.com/Super%20Game%20(USA).zip"),
+            ("Other Game (Japan).zip", "2.0M", "https://example.com/Other%20Game%20(Japan).zip"),
+        ]
+        sess._apply_filter_locked(sess.mode)
+        self.assertEqual(sess.summary["selected_titles"], 0)
+        self.assertEqual(sess.summary["total_files"], 2)
+
+    def test_direct_and_vimm_url_detection(self):
+        self.assertTrue(core.is_direct_file_url("https://myrient.erista.me/files/Game%20(USA).zip"))
+        self.assertFalse(core.is_direct_file_url("https://myrient.erista.me/files/Redump/"))
+        self.assertTrue(core.is_vimm_url("https://vimm.net/vault/12345"))
+        self.assertFalse(core.is_vimm_url("https://archive.org/download/test/"))
+
 
 if __name__ == "__main__":
     unittest.main()

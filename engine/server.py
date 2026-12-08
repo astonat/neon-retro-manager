@@ -315,6 +315,12 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
             return self._send_json(build_full_state())
         if parsed.path == "/api/rgg/state":
             return self._send_json(rgg_session.get_state_snapshot())
+        if parsed.path == "/api/rgg/direct-presets":
+            return self._send_json({
+                "ok": True,
+                "myrient": core.MYRIENT_PRESETS,
+                "vimm_systems": core.VIMM_SYSTEMS,
+            })
         if parsed.path == "/api/boxshelf/sync_map":
             return self._send_json(build_boxshelf_sync_map(neon_config))
         if parsed.path == "/api/cover":
@@ -379,6 +385,17 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
                 return self._send_json({"ok": True, "saved": saved, "groups": rgg_session.groups})
             if path == "/api/rgg/health":
                 return self._send_json({"ok": True, "results": rgg_session.health_check(body.get("urls", []))})
+            if path == "/api/rgg/direct-search":
+                provider = (body.get("provider") or "archive").strip().lower()
+                query = (body.get("query") or "").strip()
+                system = (body.get("system") or "PS2").strip()
+                if not query:
+                    return self._send_json({"ok": False, "error": "Enter a search query"}, 400)
+                if provider == "vimm":
+                    results = core.search_vimm_vault(system, query)
+                else:
+                    results = core.search_archive_org(query)
+                return self._send_json({"ok": True, "results": results})
             if path == "/api/rgg/analyze":
                 rgg_session.start_analysis(body)
                 return self._send_json({"ok": True})

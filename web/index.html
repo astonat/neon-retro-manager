@@ -94,13 +94,29 @@
                     </div>
                 </div>
 
-                <div class="glass-card" style="margin-bottom:14px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                    <span class="mono" style="font-size:11px;color:var(--text-secondary);">QUICK SOURCES:</span>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                        <button class="icon-btn sm primary" onclick="quickStartSource('lolroms')">⚡ Crawl LoLROMs (Direct HTTPS — No Torrents)</button>
-                        <button class="icon-btn sm" onclick="quickStartSource('http')">🌐 Direct Archive.org / HTTP Directory</button>
-                        <button class="icon-btn sm" onclick="quickStartSource('minerva')">🧲 Crawl Minerva (Torrents)</button>
+                <div class="glass-card" style="margin-bottom:14px;padding:12px 14px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                        <span class="mono" style="font-size:11px;color:var(--text-secondary);">DIRECT DOWNLOAD (NO TORRENTS) &amp; QUICK SOURCES</span>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button class="icon-btn sm" onclick="quickStartSource('lolroms')">⚡ LoLROMs (Direct HTTPS)</button>
+                            <button class="icon-btn sm" onclick="quickStartSource('minerva')">🧲 Minerva (Torrents)</button>
+                        </div>
                     </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+                        <select id="direct-myrient-select" class="glass-select" style="min-width:220px;">
+                            <option value="">Myrient Console Preset...</option>
+                        </select>
+                        <button class="icon-btn sm primary" onclick="loadMyrientPreset()">⚡ Load Myrient &amp; GoGet!</button>
+                        <span style="width:1px;height:20px;background:var(--border-subtle);margin:0 4px;"></span>
+                        <select id="direct-search-provider" class="glass-select" onchange="onDirectProviderChange()">
+                            <option value="archive">Archive.org Search</option>
+                            <option value="vimm">Vimm's Lair Vault</option>
+                        </select>
+                        <select id="direct-vimm-system" class="glass-select" style="display:none;"></select>
+                        <input type="text" id="direct-search-query" class="glass-input" style="flex:1;min-width:180px;" placeholder="Search game or collection (e.g. Mario Kart, Redump PS2)..." onkeydown="if(event.key==='Enter')runDirectSearch()" />
+                        <button class="icon-btn sm primary" id="btn-direct-search" onclick="runDirectSearch()">🔍 Search</button>
+                    </div>
+                    <div id="direct-search-results" style="display:none;max-height:190px;overflow-y:auto;border-top:1px solid var(--border-subtle);padding-top:8px;margin-top:6px;"></div>
                 </div>
 
                 <div class="bento-2" style="margin-bottom:14px;">
@@ -210,7 +226,7 @@
                     <div style="display:flex;gap:8px;">
                         <button class="icon-btn" onclick="applyDatFile()">📄 Apply DAT / FixDAT</button>
                         <button class="icon-btn" onclick="exportDatFile()">💾 Export DAT</button>
-                        <button class="icon-btn primary" onclick="switchView('downloads')">⬇ Go to Downloads</button>
+                        <button class="icon-btn primary" onclick="downloadSelectedNow()">⬇ Download Selected Now</button>
                     </div>
                 </div>
 
@@ -224,9 +240,9 @@
                 <div class="glass-card" style="margin-bottom:12px;">
                     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
                         <select id="sel-mode" class="glass-select" onchange="applyRggSelection()">
+                            <option value="None">None (Manual — Pick Games)</option>
                             <option value="1G1R">1G1R (Best Region/Rev)</option>
                             <option value="All files">All files</option>
-                            <option value="None">None (Manual)</option>
                         </select>
                         <select id="sel-region" class="glass-select" onchange="applyRggSelection()"><option>All Regions</option></select>
                         <select id="sel-language" class="glass-select" onchange="applyRggSelection()"><option>All Languages</option></select>
@@ -374,13 +390,29 @@
                     </div>
                 </div>
 
-                <div class="glass-card" style="margin-bottom:14px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                    <span class="mono" style="font-size:11px;color:var(--text-secondary);">QUICK SOURCES:</span>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                        <button class="icon-btn sm primary" onclick="quickStartSource('lolroms')">⚡ Crawl LoLROMs (Direct HTTPS — No Torrents)</button>
-                        <button class="icon-btn sm" onclick="quickStartSource('http')">🌐 Direct Archive.org / HTTP Directory</button>
-                        <button class="icon-btn sm" onclick="quickStartSource('minerva')">🧲 Crawl Minerva (Torrents)</button>
+                <div class="glass-card" style="margin-bottom:14px;padding:12px 14px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                        <span class="mono" style="font-size:11px;color:var(--text-secondary);">DIRECT DOWNLOAD (NO TORRENTS) &amp; QUICK SOURCES</span>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button class="icon-btn sm" onclick="quickStartSource('lolroms')">⚡ LoLROMs (Direct HTTPS)</button>
+                            <button class="icon-btn sm" onclick="quickStartSource('minerva')">🧲 Minerva (Torrents)</button>
+                        </div>
                     </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+                        <select id="direct-myrient-select" class="glass-select" style="min-width:220px;">
+                            <option value="">Myrient Console Preset...</option>
+                        </select>
+                        <button class="icon-btn sm primary" onclick="loadMyrientPreset()">⚡ Load Myrient &amp; GoGet!</button>
+                        <span style="width:1px;height:20px;background:var(--border-subtle);margin:0 4px;"></span>
+                        <select id="direct-search-provider" class="glass-select" onchange="onDirectProviderChange()">
+                            <option value="archive">Archive.org Search</option>
+                            <option value="vimm">Vimm's Lair Vault</option>
+                        </select>
+                        <select id="direct-vimm-system" class="glass-select" style="display:none;"></select>
+                        <input type="text" id="direct-search-query" class="glass-input" style="flex:1;min-width:180px;" placeholder="Search game or collection (e.g. Mario Kart, Redump PS2)..." onkeydown="if(event.key==='Enter')runDirectSearch()" />
+                        <button class="icon-btn sm primary" id="btn-direct-search" onclick="runDirectSearch()">🔍 Search</button>
+                    </div>
+                    <div id="direct-search-results" style="display:none;max-height:190px;overflow-y:auto;border-top:1px solid var(--border-subtle);padding-top:8px;margin-top:6px;"></div>
                 </div>
 
                 <div class="bento-2" style="margin-bottom:14px;">
