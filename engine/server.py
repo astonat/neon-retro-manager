@@ -347,7 +347,8 @@ class NeonAPIHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/rgg/direct-presets":
             return self._send_json({
                 "ok": True,
-                "myrient": core.MYRIENT_PRESETS,
+                "lolroms": core.LOLROMS_PRESETS,
+                "myrient": core.LOLROMS_PRESETS,
                 "minerva": core.MINERVA_PRESETS,
                 "vimm_systems": core.VIMM_SYSTEMS,
             })

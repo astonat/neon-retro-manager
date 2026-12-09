@@ -159,8 +159,10 @@ def load_groups() -> dict:
                     return data
     except Exception:
         pass
-    # Seed starter Direct-HTTPS Myrient groups for new/empty installs
-    starter = {f'Myrient: {name}': [url] for name, url in MYRIENT_PRESETS.items()}
+    # Seed starter Direct-HTTPS LoLROMs + Minerva groups for new/empty installs
+    starter = {f'LoLROMs (Direct): {name}': [url] for name, url in LOLROMS_PRESETS.items()}
+    starter['Minerva (Torrent): PS3 (Redump)'] = [MINERVA_PRESETS['PS3 (Redump)']]
+    starter['Minerva (Torrent): PS2 (Redump)'] = [MINERVA_PRESETS['PS2 (Redump)']]
     save_groups(starter)
     return starter
 
@@ -1261,32 +1263,30 @@ DIRECT_ROM_EXTS = {
     '.pbp', '.pkg', '.wad', '.sms', '.md', '.gen', '.pce',
 }
 
-MYRIENT_PRESETS = {
-    'PS3 (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%203/',
-    'PS3 (No-Intro PSN)': 'https://myrient.erista.me/files/No-Intro/Sony%20-%20PlayStation%203%20(PSN)%20(Content)/',
-    'PS2 (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%202/',
-    'PS1 (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation/',
-    'PSP (Redump)': 'https://myrient.erista.me/files/Redump/Sony%20-%20PlayStation%20Portable/',
-    'PSP (No-Intro Digital)': 'https://myrient.erista.me/files/No-Intro/Sony%20-%20PlayStation%20Portable%20(PSN)%20(Decrypted)/',
-    'PS Vita (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Sony%20-%20PlayStation%20Vita%20(PSN)%20(Content)/',
-    'GameCube (Redump)': 'https://myrient.erista.me/files/Redump/Nintendo%20-%20GameCube%20-%20NKit%20RVZ%20[zstd-19-128k]/',
-    'Wii (Redump)': 'https://myrient.erista.me/files/Redump/Nintendo%20-%20Wii%20-%20NKit%20RVZ%20[zstd-19-128k]/',
-    'Wii U (Redump)': 'https://myrient.erista.me/files/Redump/Nintendo%20-%20Wii%20U%20-%20WUX/',
-    'Xbox (Redump)': 'https://myrient.erista.me/files/Redump/Microsoft%20-%20Xbox/',
-    'Xbox 360 (Redump)': 'https://myrient.erista.me/files/Redump/Microsoft%20-%20Xbox%20360/',
-    'Xbox 360 (No-Intro Digital)': 'https://myrient.erista.me/files/No-Intro/Microsoft%20-%20Xbox%20360%20(Digital)/',
-    'Dreamcast (Redump)': 'https://myrient.erista.me/files/Redump/Sega%20-%20Dreamcast/',
-    'Saturn (Redump)': 'https://myrient.erista.me/files/Redump/Sega%20-%20Saturn/',
-    'N64 (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%2064%20(BigEndian)/',
-    'SNES (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/',
-    'NES (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%20Entertainment%20System%20(Headered)/',
-    'GB (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Game%20Boy/',
-    'GBC (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Game%20Boy%20Color/',
-    'GBA (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Game%20Boy%20Advance/',
-    'NDS (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%20DS%20(Decrypted)/',
-    '3DS (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Nintendo%20-%20Nintendo%203DS%20(Decrypted)/',
-    'Genesis (No-Intro)': 'https://myrient.erista.me/files/No-Intro/Sega%20-%20Mega%20Drive%20-%20Genesis/',
+LOLROMS_PRESETS = {
+    'PS3 (T-En)': 'https://lolroms.com/Sony%20-%20PlayStation%203%20(T-En)',
+    'PS2': 'https://lolroms.com/Sony%20-%20PlayStation%202',
+    'PS1': 'https://lolroms.com/Sony%20-%20PlayStation',
+    'PSP': 'https://lolroms.com/Sony%20-%20PlayStation%20Portable',
+    'Xbox': 'https://lolroms.com/Microsoft/Xbox',
+    'Xbox 360 (XBLA)': 'https://lolroms.com/Microsoft/Xbox%20360/Live%20Arcade',
+    'GameCube': 'https://lolroms.com/Nintendo/GameCube',
+    'Wii': 'https://lolroms.com/Nintendo/Wii',
+    'N64': 'https://lolroms.com/Nintendo/Nintendo%2064',
+    'SNES': 'https://lolroms.com/Nintendo/Super%20Famicom',
+    'NES': 'https://lolroms.com/Nintendo/Nintendo%20Entertainment%20System',
+    'GB': 'https://lolroms.com/Nintendo/Game%20Boy',
+    'GBC': 'https://lolroms.com/Nintendo/Game%20Boy%20Color',
+    'GBA': 'https://lolroms.com/Nintendo/Game%20Boy%20Advance',
+    'NDS': 'https://lolroms.com/Nintendo/DS',
+    '3DS': 'https://lolroms.com/Nintendo/3DS',
+    'Dreamcast': 'https://lolroms.com/SEGA/DreamCast',
+    'Saturn': 'https://lolroms.com/SEGA/Saturn',
+    'Genesis': 'https://lolroms.com/SEGA/Mega%20Drive%20-%20Genesis',
 }
+
+# Backwards-compatible alias (Myrient shut down 31 March 2026)
+MYRIENT_PRESETS = LOLROMS_PRESETS
 
 MINERVA_PRESETS = {
     'PS3 (Redump)': 'https://minerva-archive.org/browse/Redump/Sony%20-%20PlayStation%203/',
@@ -1359,10 +1359,10 @@ def fetch_vimm_vault_entry(url: str) -> tuple[list, str | None]:
     return [(fname, size_str, dl_url)], title
 
 def search_vimm_vault(system: str, query: str, limit: int = 30) -> list[dict]:
-    """Search Vimm's Lair Vault for a system + query, returning [{title, url, meta}]."""
-    sys_code = quote((system or 'PS2').strip())
-    q_enc = quote((query or '').strip())
-    search_url = f'https://vimm.net/vault/?p=list&system={sys_code}&q={q_enc}'
+    """Search Vimm's Lair Vault, returning [{title, url, meta, open_external}]."""
+    from urllib.parse import quote_plus
+    q_enc = quote_plus((query or '').strip())
+    search_url = f'https://vimm.net/vault/?p=list&q={q_enc}'
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Referer': 'https://vimm.net/vault/',
@@ -1381,7 +1381,8 @@ def search_vimm_vault(system: str, query: str, limit: int = 30) -> list[dict]:
         results.append({
             'title': title,
             'url': f'https://vimm.net{href}',
-            'meta': f"Vimm's Lair ({system})",
+            'meta': "Vimm's Lair (Open in Browser)",
+            'open_external': True,
         })
         if len(results) >= limit:
             break

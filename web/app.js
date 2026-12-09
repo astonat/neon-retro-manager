@@ -485,26 +485,33 @@ async function loadDirectPresets() {
         if (!res || !res.ok) return;
         const myrSel = document.getElementById("direct-myrient-select");
         if (myrSel) {
-            const buildGroups = (dict, prefix) => {
+            const lolDict = res.lolroms || res.myrient;
+            const buildLolGroup = (dict) => {
+                if (!dict) return "";
+                return `<optgroup label="LoLROMs — Direct HTTPS (Fast, No Torrents)">` +
+                    Object.entries(dict).map(([k, u]) => `<option value="${esc(u)}">LoLROMs (Direct): ${esc(k)}</option>`).join("") +
+                    `</optgroup>`;
+            };
+            const buildMinervaGroups = (dict) => {
                 if (!dict) return "";
                 const redump = Object.entries(dict).filter(([k]) => k.includes("Redump"));
                 const noIntro = Object.entries(dict).filter(([k]) => !k.includes("Redump"));
                 let out = "";
                 if (redump.length) {
-                    out += `<optgroup label="${esc(prefix)} — Redump">` +
-                        redump.map(([k, u]) => `<option value="${esc(u)}">${esc(prefix)}: ${esc(k)}</option>`).join("") +
+                    out += `<optgroup label="Minerva — Redump (Torrents)">` +
+                        redump.map(([k, u]) => `<option value="${esc(u)}">Minerva (Torrent): ${esc(k)}</option>`).join("") +
                         `</optgroup>`;
                 }
                 if (noIntro.length) {
-                    out += `<optgroup label="${esc(prefix)} — No-Intro">` +
-                        noIntro.map(([k, u]) => `<option value="${esc(u)}">${esc(prefix)}: ${esc(k)}</option>`).join("") +
+                    out += `<optgroup label="Minerva — No-Intro (Torrents)">` +
+                        noIntro.map(([k, u]) => `<option value="${esc(u)}">Minerva (Torrent): ${esc(k)}</option>`).join("") +
                         `</optgroup>`;
                 }
                 return out;
             };
-            myrSel.innerHTML = `<option value="">Console Preset (Myrient &amp; Minerva)...</option>` +
-                buildGroups(res.myrient, "Myrient (Direct)") +
-                buildGroups(res.minerva, "Minerva (Torrent)");
+            myrSel.innerHTML = `<option value="">Console Preset (LoLROMs Direct &amp; Minerva)...</option>` +
+                buildLolGroup(lolDict) +
+                buildMinervaGroups(res.minerva);
         }
         const vimmSel = document.getElementById("direct-vimm-system");
         if (vimmSel && Array.isArray(res.vimm_systems)) {
@@ -522,7 +529,7 @@ function onDirectProviderChange() {
 
 async function loadMyrientPreset() {
     const url = document.getElementById("direct-myrient-select").value;
-    if (!url) { showToast("Choose a Myrient console first"); return; }
+    if (!url) { showToast("Choose a console preset first"); return; }
     document.getElementById("rgg-urls").value = url;
     await runGoGet();
 }
@@ -554,9 +561,16 @@ async function runDirectSearch() {
                 <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.title)}</div>
                 <div class="mono" style="font-size:10.5px;color:var(--text-secondary);">${esc(it.meta || "")} — ${esc(it.url)}</div>
             </div>
-            <button class="icon-btn sm primary" onclick="pickDirectResult('${esc(it.url)}')">⚡ Load &amp; GoGet!</button>
+            ${it.open_external
+                ? `<button class="icon-btn sm" onclick="openExternalUrl('${esc(it.url)}')">🌐 Open in Browser</button>`
+                : `<button class="icon-btn sm primary" onclick="pickDirectResult('${esc(it.url)}')">⚡ Load &amp; GoGet!</button>`}
         </div>
     `).join("");
+}
+
+function openExternalUrl(url) {
+    if (window.neon && window.neon.openExternal) window.neon.openExternal(url);
+    else window.open(url, "_blank");
 }
 
 async function pickDirectResult(url) {

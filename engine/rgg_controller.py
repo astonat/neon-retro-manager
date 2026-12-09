@@ -1280,6 +1280,15 @@ class RggSession:
                         os.replace(tmp_path, dest_path)
                         ok = True
                         break
+                    except urllib.error.HTTPError as he:
+                        if he.code == 401 and "archive.org" in url.lower():
+                            last_err = "Archive.org requires free S3 API keys (Emulators & Keys) for this locked item — try LoLROMs Direct HTTPS"
+                            self._log(f"[Slot {slot_id}] {fname}: {last_err}", "WARNING")
+                            break
+                        last_err = str(he)
+                        self._log(f"[Slot {slot_id}] {fname} attempt {attempt}/{retries} failed: {he}", "WARNING")
+                        if attempt < retries and not self.dl_stop_event.is_set():
+                            time.sleep(1.5)
                     except Exception as e:
                         last_err = str(e)
                         self._log(f"[Slot {slot_id}] {fname} attempt {attempt}/{retries} failed: {e}", "WARNING")

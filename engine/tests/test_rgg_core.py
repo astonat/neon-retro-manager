@@ -246,7 +246,8 @@ class TestRggCore(unittest.TestCase):
     def test_server_core_and_direct_presets_available(self):
         import engine.server as srv
         self.assertTrue(hasattr(srv, "core"))
-        self.assertIn("PS2 (Redump)", srv.core.MYRIENT_PRESETS)
+        self.assertIn("PS2", srv.core.LOLROMS_PRESETS)
+        self.assertIn("PS3 (Redump)", srv.core.MINERVA_PRESETS)
         self.assertIn("PS2", srv.core.VIMM_SYSTEMS)
         self.assertTrue(callable(srv.core.search_archive_org))
         self.assertTrue(callable(srv.core.search_vimm_vault))
